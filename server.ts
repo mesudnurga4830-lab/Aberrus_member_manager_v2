@@ -740,6 +740,56 @@ async function findOrRegisterTelegramMember(
   return null;
 }
 
+function buildMemberLoginGuideHtmlServer(member: any, loginUrl: string): string {
+  const rawPhone = String(member?.phone || member?.rawPhone || member?.phoneNumber || '').trim();
+  const normalizedPhone = normalizeEthPhoneServer(rawPhone) || rawPhone;
+  const digits = normalizedPhone.replace(/\D/g, '');
+  const defaultPass = digits.length >= 4 ? digits.slice(-4) : '';
+  const safeId = escapeTelegramHtml(member?.memberId || member?.id || '—');
+  const safePhone = normalizedPhone ? escapeTelegramHtml(normalizedPhone) : '';
+  const userIdLine = safePhone
+    ? `<code>${safePhone}</code> (የአባል መታወቂያ፡ <code>${safeId}</code>)`
+    : `በማህበሩ የተመዘገበው ስልክ ቁጥርዎ (የአባል መታወቂያ፡ <code>${safeId}</code>)`;
+  const passLine = defaultPass
+    ? `<code>${escapeTelegramHtml(defaultPass)}</code> (የስልክዎ የመጨረሻ 4 አሃዞች — ቀድመው ቀይረውት ከነበረ በአዲሱ ይግቡ)`
+    : `የስልክዎ የመጨረሻ 4 አሃዞች (ቀድመው ቀይረውት ከነበረ በአዲሱ ይግቡ)`;
+
+  const safeUrl = escapeTelegramHtml(loginUrl);
+  return `🔑 <b>የግል መለያ መግቢያ መረጃ (Login Info)፦</b>
+• <b>ሊንክ (Login Link)፡</b> <a href="${safeUrl}">${safeUrl}</a>
+• <b>የመግቢያ መለያ (User ID / ስልክ)፡</b> ${userIdLine}
+• <b>ነባሪ የይለፍ ቃል (Password)፡</b> ${passLine}
+
+🔐 <b>የይለፍ ቃል (Password) እንዴት መቀየር ይቻላል?</b>
+1. በሊንኩ ገብተው በስልክ ቁጥርዎ እና በይለፍ ቃልዎ «ግባ / ተመዝገብ» ይጫኑ።
+2. ከገቡ በኋላ ከላይ «🔑 የይለፍ ቃል ቀይር» የሚለውን ይምረጡ።
+3. ቢያንስ 6 ፊደላት/ቁጥሮች ያሉት አዲስ የይለፍ ቃል አስገብተው «አዲሱን የይለፍ ቃል መዝግብ» ይጫኑ።`;
+}
+
+function buildMemberLoginGuidePlainServer(member: any, loginUrl: string): string {
+  const rawPhone = String(member?.phone || member?.rawPhone || member?.phoneNumber || '').trim();
+  const normalizedPhone = normalizeEthPhoneServer(rawPhone) || rawPhone;
+  const digits = normalizedPhone.replace(/\D/g, '');
+  const defaultPass = digits.length >= 4 ? digits.slice(-4) : '';
+  const memberId = String(member?.memberId || member?.id || '—').trim();
+  const userIdLine = normalizedPhone
+    ? `${normalizedPhone} (የአባል መታወቂያ፡ ${memberId})`
+    : `በማህበሩ የተመዘገበው ስልክ ቁጥርዎ (የአባል መታወቂያ፡ ${memberId})`;
+  const passLine = defaultPass
+    ? `${defaultPass} (የስልክዎ የመጨረሻ 4 አሃዞች — ቀድመው ቀይረውት ከነበረ በአዲሱ ይግቡ)`
+    : `የስልክዎ የመጨረሻ 4 አሃዞች (ቀድመው ቀይረውት ከነበረ በአዲሱ ይግቡ)`;
+
+  return `📲 የግል መለያ መግቢያ መረጃ (Login Info)፦
+• ሊንክ (Login Link)፡ ${loginUrl}
+• የመግቢያ መለያ (User ID / ስልክ)፡ ${userIdLine}
+• ነባሪ የይለፍ ቃል (Password)፡ ${passLine}
+
+🔐 የይለፍ ቃል (Password) እንዴት መቀየር ይቻላል?
+1. በሊንኩ ገብተው በስልክ ቁጥርዎ እና በይለፍ ቃልዎ «ግባ / ተመዝገብ» ይጫኑ።
+2. ከገቡ በኋላ «🔑 የይለፍ ቃል ቀይር» የሚለውን ይምረጡ።
+3. ቢያንስ 6 ፊደላት/ቁጥሮች ያሉት አዲስ የይለፍ ቃል አስገብተው «አዲሱን የይለፍ ቃል መዝግብ» ይጫኑ።`;
+}
+
 // Build personal payment info text for a matched member including UNIQUE login link
 function buildPersonalPaymentMessage(member: any, loginUrl: string) {
   const genRates: Record<number, { monthly: number; gen: number }> = {
@@ -760,16 +810,17 @@ function buildPersonalPaymentMessage(member: any, loginUrl: string) {
     specialStatusNote = '\n⚠️ <i>(የትዳር አጋር በመሆናቸው የትውልድ መዋጮ ነጻ፣ ወርሃዊ 100 ብር ብቻ)</i>';
   }
 
-  return `ሰላም <b>${member.fullName}</b>! 👋
+  const loginGuideHtml = buildMemberLoginGuideHtmlServer(member, loginUrl);
+
+  return `ሰላም <b>${escapeTelegramHtml(member.fullName)}</b>! 👋
 እንኳን ወደ <b>የአበሩስ አንድነት ማህበር (አሲያ መስኡድ አፕ)</b> ይፋዊ የቴሌግራም ቦት በሰላም መጡ።
 
 👤 <b>የአባልነት መረጃዎ፦</b>
-• የአባል መታወቂያ፡ <code>${member.id}</code>
-• ቤተሰብ፡ <b>${member.familyName || 'የአበሩስ ቤተሰብ'}</b> (${member.generation || 4}ኛ ትውልድ)
-• ስልክ፡ ${member.phone || 'ያልተመዘገበ'}${specialStatusNote}
+• የአባል መታወቂያ፡ <code>${escapeTelegramHtml(member.id)}</code>
+• ቤተሰብ፡ <b>${escapeTelegramHtml(member.familyName || 'የአበሩስ ቤተሰብ')}</b> (${member.generation || 4}ኛ ትውልድ)
+• ስልክ፡ ${escapeTelegramHtml(member.phone || 'ያልተመዘገበ')}${specialStatusNote}
 
-🔑 <b>የእርስዎ የግል የመግቢያ ሊንክ (Secure Member Portal)፦</b>
-<a href="${loginUrl}">${loginUrl}</a>
+${loginGuideHtml}
 
 💳 <b>የእርስዎ የግል የክፍያ ተመን፦</b>
 • <b>ወርሃዊ መዋጮ፡</b> <b>${monthlyAmount} ብር / በወር</b>
@@ -3007,7 +3058,7 @@ ${unpaidGenGrouped || '• ሁሉም ከፍለዋል ✅'}
         rangeLines.length > 0 ? rangeLines.join('\n') : '• እስካሁን አልተመዘገበም';
 
       const memberToken = member.loginToken || generateLoginToken();
-      const personalUrl = `${APP_URL}/login?token=${memberToken}`;
+      const personalUrl = `${APP_URL}/login?token=${encodeURIComponent(String(memberToken))}`;
 
       // Conditional rendering: Generation section includes Total Paid & Remaining Balance;
       // Monthly section shows grouped consecutive month ranges & paid amount (ZERO payment date/time, ZERO remaining balance).
@@ -3016,16 +3067,17 @@ ${unpaidGenGrouped || '• ሁሉም ከፍለዋል ✅'}
           ? ''
           : `\n🏛️ <b>የትውልድ መዋጮ፦</b>\n• Total Paid (ጠቅላላ የተከፈለ)፡ <b>${genStats.paidSoFar.toLocaleString()} ብር</b>\n• Remaining Balance (ቀሪ መዋጮ)፡ <b>${genStats.remainingBalance.toLocaleString()} ብር</b>`;
 
+      const loginGuideHtml = buildMemberLoginGuideHtmlServer(member, personalUrl);
+
       const reportText = `📊 <b>የግል የክፍያ ሪፖርት (Personal Contribution Summary)</b>
 ━━━━━━━━━━━━━━━━━━━━
-👤 <b>አባል፡</b> ${member.fullName} (መታወቂያ፡ <code>${member.id}</code>)
-👨‍👩‍👧‍👦 <b>ቤተሰብ፡</b> ${member.familyName || 'የአበሩስ ቤተሰብ'} (${member.generation || 4}ኛ ትውልድ)
+👤 <b>አባል፡</b> ${escapeTelegramHtml(member.fullName)} (መታወቂያ፡ <code>${escapeTelegramHtml(member.id)}</code>)
+👨‍👩‍👧‍👦 <b>ቤተሰብ፡</b> ${escapeTelegramHtml(member.familyName || 'የአበሩስ ቤተሰብ')} (${member.generation || 4}ኛ ትውልድ)
 
 💰 <b>ወርሃዊ መዋጮ${totalMonthsPaid > 0 ? ` (ጠቅላላ የ${totalMonthsPaid} ወር — ${monthlyPaid.toLocaleString()} ብር)` : ''}፦</b>
 ${monthlyRangesHtml}${generationSectionText}
 
-🔑 <b>የእርስዎ የግል መግቢያ ሊንክ፦</b>
-<a href="${personalUrl}">${personalUrl}</a>`;
+${loginGuideHtml}`;
 
       const telegramId = member.telegramId || incomingChatId;
       let tgDispatched = false;
@@ -3978,6 +4030,8 @@ function buildPaymentReminderTelegramHtml(params: {
   const amountStr = Number(member.expectedAmount || 0).toLocaleString();
 
   const cleanCustom = typeof customMessage === 'string' ? customMessage.trim().slice(0, 2000) : '';
+  const loginGuideHtml = buildMemberLoginGuideHtmlServer(member, member.personalUrl);
+
   if (cleanCustom) {
     const escapedTemplate = escapeTelegramHtml(cleanCustom)
       .replace(/\{name\}/gi, safeName)
@@ -3997,8 +4051,7 @@ ${escapedTemplate}
 💵 <b>ወርሃዊ መዋጮ፦</b> <b>${amountStr} ብር</b>
 🏦 <b>የCBE ባንክ ሂሳብ፦</b> <code>${cbeAccount}</code> (${cbeName})
 
-🔑 <b>የግል መግቢያ ሊንክ፦</b>
-<a href="${member.personalUrl}">${escapeTelegramHtml(member.personalUrl)}</a>`;
+${loginGuideHtml}`;
   }
 
   return `🔔 <b>የወርሃዊ መዋጮ ክፍያ ማሳሰቢያ (Monthly Payment Reminder)</b>
@@ -4018,8 +4071,7 @@ ${escapedTemplate}
 
 📸 <i>ክፍያውን ከፈጸሙ በኋላ ደረሰኙን በአባል ገጽ (Member Portal) ወይም በዚሁ ቦት በመላክ ማስመዝገብ ይችላሉ።</i>
 
-🔑 <b>ወደ የግል ገጽዎ ለመግባት፦</b>
-<a href="${member.personalUrl}">${escapeTelegramHtml(member.personalUrl)}</a>`;
+${loginGuideHtml}`;
 }
 
 function buildPlainShareReminderText(params: {
@@ -4033,10 +4085,11 @@ function buildPlainShareReminderText(params: {
   const cbeAccount = settingsDoc?.associationInfo?.cbeAccount || '1000778285146';
   const cbeName = settingsDoc?.associationInfo?.cbeAccountName || 'Aida, Ibrahim and zebiba';
   const amountStr = Number(member.expectedAmount || 0).toLocaleString();
+  const loginGuidePlain = buildMemberLoginGuidePlainServer(member, member.personalUrl);
   if (customMessage && customMessage.trim()) {
-    return `${customMessage.trim()}\n\nአባል: ${member.fullName} (${member.memberId})\nወር: ${monthName} ${year} ዓ.ም\nመጠን: ${amountStr} ብር\nCBE: ${cbeAccount} (${cbeName})\nሊንክ: ${member.personalUrl}`;
+    return `${customMessage.trim()}\n\nአባል: ${member.fullName} (${member.memberId})\nወር: ${monthName} ${year} ዓ.ም\nመጠን: ${amountStr} ብር\nCBE: ${cbeAccount} (${cbeName})\n\n${loginGuidePlain}`;
   }
-  return `ውድ ${member.fullName} (${member.memberId})፤ የ${monthName} ${year} ዓ.ም ወርሃዊ መዋጮ (${amountStr} ብር) እስካሁን ስላልተከፈለ እባክዎ በCBE ሂሳብ ${cbeAccount} (${cbeName}) በመክፈል በግል ገጽዎ ያስመዝግቡ።\n${member.personalUrl}`;
+  return `ውድ ${member.fullName} (${member.memberId})፤ የ${monthName} ${year} ዓ.ም ወርሃዊ መዋጮ (${amountStr} ብር) እስካሁን ስላልተከፈለ እባክዎ በCBE ሂሳብ ${cbeAccount} (${cbeName}) በመክፈል በግል ገጽዎ ያስመዝግቡ።\n\n${loginGuidePlain}`;
 }
 
 async function dispatchUnpaidReminders(params: {

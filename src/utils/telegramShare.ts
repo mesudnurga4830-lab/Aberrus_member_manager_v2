@@ -275,6 +275,53 @@ export function getFamilyHeadDirectChatUrl(family: Family): string {
   return getDirectChatUrl(family.telegram || family.phone || '');
 }
 
+export function getMemberLoginCredentialsInfo(member: {
+  id?: string;
+  phone?: string;
+  phoneNumber?: string;
+}): {
+  memberId: string;
+  loginPhone: string;
+  defaultPassword: string;
+  hasPhone: boolean;
+} {
+  const memberId = String(member?.id || '').trim();
+  const rawPhone = String(member?.phone || member?.phoneNumber || '').trim();
+  const normalizedPhone = normalizeEthiopianPhone(rawPhone) || rawPhone;
+  const digitsOnly = normalizedPhone.replace(/\D/g, '');
+  const defaultPassword = digitsOnly.length >= 4 ? digitsOnly.slice(-4) : '';
+  return {
+    memberId,
+    loginPhone: normalizedPhone,
+    defaultPassword,
+    hasPhone: Boolean(normalizedPhone),
+  };
+}
+
+export function buildMemberLoginGuideText(
+  member: { id?: string; phone?: string; phoneNumber?: string },
+  loginUrl?: string
+): string {
+  const creds = getMemberLoginCredentialsInfo(member);
+  const targetUrl = loginUrl || getAppUrl();
+  const userIdValue = creds.hasPhone
+    ? `${creds.loginPhone} (የአባል መታወቂያ፡ ${creds.memberId || '—'})`
+    : `በማህበሩ የተመዘገበው ስልክ ቁጥርዎ (የአባል መታወቂያ፡ ${creds.memberId || '—'})`;
+  const passwordValue = creds.defaultPassword
+    ? `${creds.defaultPassword} (የስልክ ቁጥርዎ የመጨረሻ 4 አሃዞች — ቀድመው ቀይረውት ከነበረ በአዲሱ ይግቡ)`
+    : `የስልክ ቁጥርዎ የመጨረሻ 4 አሃዞች (ቀድመው ቀይረውት ከነበረ በአዲሱ ይግቡ)`;
+
+  return `📲 የግል መለያ መግቢያ መረጃ (Login Info)፦
+• ሊንክ (Login Link)፡ ${targetUrl}
+• የመግቢያ መለያ (User ID / ስልክ)፡ ${userIdValue}
+• ነባሪ የይለፍ ቃል (Password)፡ ${passwordValue}
+
+🔐 የይለፍ ቃል (Password) እንዴት መቀየር ይቻላል?
+1. ከላይ ባለው ሊንክ ገብተው በስልክ ቁጥርዎ እና በይለፍ ቃልዎ «ግባ / ተመዝገብ» ይጫኑ።
+2. ከገቡ በኋላ ከላይ የሚገኘውን «🔑 የይለፍ ቃል ቀይር» የሚለውን ይምረጡ።
+3. ቢያንስ 6 ፊደላት ወይም ቁጥሮች ያሉት አዲስ የይለፍ ቃል አስገብተው «አዲሱን የይለፍ ቃል መዝግብ» ይጫኑ።`;
+}
+
 /**
  * Formats an individual payment receipt message for Telegram according to strict rules:
  * - Monthly ('ወርሃዊ'): Shows ONLY paid amount, month name, and payment date (NO remaining balance).
@@ -286,9 +333,16 @@ export function formatSinglePaymentTelegramReport(
   member: Member | undefined,
   allContributions: Contribution[] = getContributions(),
   settings: SettingsRates = getSettings(),
-  options?: { includeDateTime?: boolean }
+  options?: { includeDateTime?: boolean; includeLoginGuide?: boolean; directUrl?: string }
 ): string {
   const includeDateTime = options?.includeDateTime !== false;
+  const loginFooter =
+    options?.includeLoginGuide && (member || contribution.memberId)
+      ? `\n\n${buildMemberLoginGuideText(
+          member || { id: contribution.memberId },
+          options.directUrl
+        )}`
+      : '';
   const paidAmt = Number(contribution.paidAmount ?? contribution.amount ?? 0);
   const datePaid = formatDisplayPaymentDateTime(contribution.datePaid, contribution.paidAt);
   const memberName = member?.fullName || contribution.memberName || 'አባል';
@@ -330,7 +384,7 @@ export function formatSinglePaymentTelegramReport(
 📊 የትውልድ መዋጮ ማጠቃለያ፦
 • ጠቅላላ የተከፈለ (Total Paid)፦ ${genStats.paidSoFar.toLocaleString()} ብር
 • ቀሪ መዋጮ (Remaining Balance)፦ ${genStats.remainingBalance.toLocaleString()} ብር
-━━━━━━━━━━━━━━━━━━━━
+━━━━━━━━━━━━━━━━━━━━${loginFooter}
 — የአበሩስ አንድነት ማህበር`;
   }
 
@@ -360,7 +414,7 @@ export function formatSinglePaymentTelegramReport(
 🏷️ የክፍያ ዓይነት፦ ወርሃዊ መዋጮ
 💵 የተከፈለው መጠን፦ ${paidAmt.toLocaleString()} ብር
 📅 የወሩ ስም፦ ${monthName} ${cYear} ዓ.ም${rangeSection}
-━━━━━━━━━━━━━━━━━━━━
+━━━━━━━━━━━━━━━━━━━━${loginFooter}
 — የአበሩስ አንድነት ማህበር`;
   }
 
@@ -371,7 +425,7 @@ export function formatSinglePaymentTelegramReport(
 💵 የተከፈለው መጠን፦ ${paidAmt.toLocaleString()} ብር
 📅 የወሩ ስም፦ ${monthName} ${cYear} ዓ.ም
 🗓️ የክፍያ ቀንና ሰዓት፦ ${datePaid}
-━━━━━━━━━━━━━━━━━━━━
+━━━━━━━━━━━━━━━━━━━━${loginFooter}
 — የአበሩስ አንድነት ማህበር`;
 }
 
@@ -592,6 +646,8 @@ ${monthlySummary.text}
 • Remaining Balance (ቀሪ መዋጮ)፡ ${genStats.remainingBalance.toLocaleString()} ብር (${genStats.status})`;
   }
 
+  const loginGuideSection = buildMemberLoginGuideText(member, directUrl);
+
   const text = `ሰላም ${member.fullName}፤
 
 የአበሩስ አንድነት ማህበር (አሲያ መስኡድ አፕ) ወቅታዊ የክፍያ ሁኔታዎ እና የግል መረጃ መተግበሪያ ሊንክ እንደሚከተለው ተዘጋጅቷል፦
@@ -604,8 +660,7 @@ ${monthlySummary.text}
 ${statusSection}
 • አጠቃላይ የተከፈለ ድምር፡ ${totalPaidSoFar.toLocaleString()} ብር
 
-📲 የግል መረጃዎንና ዲጂታል ካርድዎን በቀጥታ በስልክዎ ለመክፈት፡
-👉 ${directUrl}
+${loginGuideSection}
 
 🏦 የኢትዮጵያ ንግድ ባንክ (CBE) ይፋዊ ሂሳብ፡
 • ሂሳብ ቁጥር፡ 1000778285146

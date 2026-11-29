@@ -1823,16 +1823,16 @@ export const ContributionsManager: React.FC<ContributionsManagerProps> = ({
                   type="button"
                   onClick={() => {
                     const m = members.find((mem) => mem.id === selectedReceipt.memberId);
+                    const directUrl = `${getAppUrl()}/?role=member&memberId=${encodeURIComponent(
+                      selectedReceipt.memberId
+                    )}`;
                     const reportText = formatSinglePaymentTelegramReport(
                       selectedReceipt,
                       m,
                       liveContributions,
                       settings,
-                      { includeDateTime: false }
+                      { includeDateTime: false, includeLoginGuide: true, directUrl }
                     );
-                    const directUrl = `${getAppUrl()}/?role=member&memberId=${encodeURIComponent(
-                      selectedReceipt.memberId
-                    )}`;
                     onDispatchTelegram({
                       name: selectedReceipt.memberName,
                       role: `${selectedReceipt.type} ክፍያ ደረሰኝ`,

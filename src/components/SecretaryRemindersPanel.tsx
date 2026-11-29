@@ -39,7 +39,11 @@ import {
   isPendingStatus,
 } from '../utils/storage';
 import { auth, getNotificationLogsFromFirestore } from '../firebase';
-import { getAppUrl, normalizeEthiopianPhone } from '../utils/telegramShare';
+import {
+  buildMemberLoginGuideText,
+  getAppUrl,
+  normalizeEthiopianPhone,
+} from '../utils/telegramShare';
 
 interface SecretaryRemindersPanelProps {
   members: Member[];
@@ -300,9 +304,10 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
         serverMatch?.personalUrl ||
         `${appUrl}/login?token=${encodeURIComponent(m.loginToken || m.id)}`;
 
+      const loginGuide = buildMemberLoginGuideText(m, personalUrl);
       const plainText = customMessage.trim()
-        ? `${customMessage.trim()}\n\nአባል: ${m.fullName} (${m.id})\nወር: ${monthName} ${selectedYear} ዓ.ም\nመጠን: ${expectedAmount.toLocaleString()} ብር\nCBE: ${cbeAccount} (${cbeName})\nሊንክ: ${personalUrl}`
-        : `ውድ ${m.fullName} (${m.id})፤ የ${monthName} ${selectedYear} ዓ.ም ወርሃዊ መዋጮ (${expectedAmount.toLocaleString()} ብር) እስካሁን ስላልተከፈለ እባክዎ በCBE ሂሳብ ${cbeAccount} (${cbeName}) በመክፈል በግል ገጽዎ ያስመዝግቡ።\n${personalUrl}`;
+        ? `${customMessage.trim()}\n\nአባል: ${m.fullName} (${m.id})\nወር: ${monthName} ${selectedYear} ዓ.ም\nመጠን: ${expectedAmount.toLocaleString()} ብር\nCBE: ${cbeAccount} (${cbeName})\n\n${loginGuide}`
+        : `ውድ ${m.fullName} (${m.id})፤ የ${monthName} ${selectedYear} ዓ.ም ወርሃዊ መዋጮ (${expectedAmount.toLocaleString()} ብር) እስካሁን ስላልተከፈለ እባክዎ በCBE ሂሳብ ${cbeAccount} (${cbeName}) በመክፈል በግል ገጽዎ ያስመዝግቡ።\n\n${loginGuide}`;
 
       const directTelegramUrl = normalizedPhone
         ? `https://t.me/${normalizedPhone}?text=${encodeURIComponent(plainText)}`
