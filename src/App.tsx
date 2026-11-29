@@ -81,6 +81,7 @@ import {
   formatSinglePaymentTelegramReport,
   formatBulkPaymentTelegramReport,
   dispatchApprovedPaymentReportToGroup,
+  TelegramDispatchPayload,
 } from './utils/telegramShare';
 import {
   auth,
@@ -248,15 +249,8 @@ export default function App() {
   const [showDesktopPrompt, setShowDesktopPrompt] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
 
-  // Telegram Dispatch Modal state (with phone number option for admin)
-  const [telegramDispatchPayload, setTelegramDispatchPayload] = useState<{
-    name: string;
-    role: string;
-    phone: string;
-    telegram?: string;
-    messageText: string;
-    directUrl: string;
-  } | null>(null);
+  // Telegram Dispatch Modal state (with phone number & send mode option for admin)
+  const [telegramDispatchPayload, setTelegramDispatchPayload] = useState<TelegramDispatchPayload | null>(null);
 
   // Firebase Auth state listener to protect routes, maintain persistent login, and resolve RBAC roles
   useEffect(() => {
@@ -2100,6 +2094,7 @@ export default function App() {
         <QRCodeModal
           member={activeQRMember}
           onClose={() => setActiveQRMember(null)}
+          onDispatchTelegram={(payload) => setTelegramDispatchPayload(payload)}
         />
       )}
 
@@ -2137,6 +2132,10 @@ export default function App() {
           initialTelegram={telegramDispatchPayload.telegram}
           messageText={telegramDispatchPayload.messageText}
           directUrl={telegramDispatchPayload.directUrl}
+          reportOnlyText={telegramDispatchPayload.reportOnlyText}
+          linkOnlyText={telegramDispatchPayload.linkOnlyText}
+          bothText={telegramDispatchPayload.bothText}
+          defaultSendMode={telegramDispatchPayload.defaultSendMode}
           onClose={() => setTelegramDispatchPayload(null)}
         />
       )}

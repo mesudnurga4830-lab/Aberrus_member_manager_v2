@@ -2480,7 +2480,10 @@ app.post('/api/reports/send', async (req: Request, res: Response) => {
       year,
       chatId: incomingChatId,
       reportText: incomingReportText,
+      sendMode: rawSendMode,
     } = req.body || {};
+    const sendMode: 'both' | 'report_only' | 'link_only' =
+      rawSendMode === 'report_only' || rawSendMode === 'link_only' ? rawSendMode : 'both';
 
     let parsedMonth: number | undefined;
     let parsedYear: number | undefined;
@@ -3069,27 +3072,45 @@ ${unpaidGenGrouped || '• ሁሉም ከፍለዋል ✅'}
 
       const loginGuideHtml = buildMemberLoginGuideHtmlServer(member, personalUrl);
 
-      const reportText = `📊 <b>የግል የክፍያ ሪፖርት (Personal Contribution Summary)</b>
+      const reportOnlyHtml = `📊 <b>የግል የክፍያ ሪፖርት (Personal Contribution Summary)</b>
 ━━━━━━━━━━━━━━━━━━━━
 👤 <b>አባል፡</b> ${escapeTelegramHtml(member.fullName)} (መታወቂያ፡ <code>${escapeTelegramHtml(member.id)}</code>)
 👨‍👩‍👧‍👦 <b>ቤተሰብ፡</b> ${escapeTelegramHtml(member.familyName || 'የአበሩስ ቤተሰብ')} (${member.generation || 4}ኛ ትውልድ)
 
 💰 <b>ወርሃዊ መዋጮ${totalMonthsPaid > 0 ? ` (ጠቅላላ የ${totalMonthsPaid} ወር — ${monthlyPaid.toLocaleString()} ብር)` : ''}፦</b>
-${monthlyRangesHtml}${generationSectionText}
+${monthlyRangesHtml}${generationSectionText}`;
+
+      const linkOnlyHtml = `🔑 <b>የግል መለያ መግቢያ ሊንክ እና መመሪያ</b>
+━━━━━━━━━━━━━━━━━━━━
+ሰላም <b>${escapeTelegramHtml(member.fullName)}</b>!
 
 ${loginGuideHtml}`;
+
+      const reportText =
+        sendMode === 'report_only'
+          ? reportOnlyHtml
+          : sendMode === 'link_only'
+          ? linkOnlyHtml
+          : `${reportOnlyHtml}\n\n${loginGuideHtml}`;
 
       const telegramId = member.telegramId || incomingChatId;
       let tgDispatched = false;
 
       if (telegramId && isTelegramBotActive) {
         try {
-          const keyboard = {
-            inline_keyboard: [
-              [{ text: '🌐 ወደ የግል አካውንቴ ግባ', url: personalUrl }],
-              [{ text: '💳 የባንክ መረጃ', callback_data: 'cmd_payment_info' }],
-            ],
-          };
+          const keyboard =
+            sendMode === 'report_only'
+              ? {
+                  inline_keyboard: [
+                    [{ text: '💳 የባንክ መረጃ', callback_data: 'cmd_payment_info' }],
+                  ],
+                }
+              : {
+                  inline_keyboard: [
+                    [{ text: '🌐 ወደ የግል አካውንቴ ግባ', url: personalUrl }],
+                    [{ text: '💳 የባንክ መረጃ', callback_data: 'cmd_payment_info' }],
+                  ],
+                };
           await sendTelegramMessage(telegramId, reportText, keyboard);
           tgDispatched = true;
         } catch (tgErr) {
@@ -4020,8 +4041,9 @@ function buildPaymentReminderTelegramHtml(params: {
   year: number;
   settingsDoc: any;
   customMessage?: string;
+  sendMode?: 'both' | 'report_only' | 'link_only';
 }): string {
-  const { member, monthName, year, settingsDoc, customMessage } = params;
+  const { member, monthName, year, settingsDoc, customMessage, sendMode = 'both' } = params;
   const cbeAccount = escapeTelegramHtml(settingsDoc?.associationInfo?.cbeAccount || '1000778285146');
   const cbeName = escapeTelegramHtml(settingsDoc?.associationInfo?.cbeAccountName || 'Aida, Ibrahim and zebiba');
   const safeName = escapeTelegramHtml(member.fullName);
@@ -4032,6 +4054,15 @@ function buildPaymentReminderTelegramHtml(params: {
   const cleanCustom = typeof customMessage === 'string' ? customMessage.trim().slice(0, 2000) : '';
   const loginGuideHtml = buildMemberLoginGuideHtmlServer(member, member.personalUrl);
 
+  if (sendMode === 'link_only') {
+    return `🔑 <b>የግል መለያ መግቢያ ሊንክ እና መመሪያ</b>
+━━━━━━━━━━━━━━━━━━━━
+ሰላም <b>${safeName}</b> (<code>${safeId}</code>)፤
+
+${loginGuideHtml}`;
+  }
+
+  let reportOnlyHtml = '';
   if (cleanCustom) {
     const escapedTemplate = escapeTelegramHtml(cleanCustom)
       .replace(/\{name\}/gi, safeName)
@@ -4042,19 +4073,16 @@ function buildPaymentReminderTelegramHtml(params: {
       .replace(/\{cbeAccount\}/gi, cbeAccount)
       .replace(/\{cbeAccountName\}/gi, cbeName);
 
-    return `🔔 <b>የወርሃዊ መዋጮ ክፍያ ማሳሰቢያ (Payment Reminder)</b>
+    reportOnlyHtml = `🔔 <b>የወርሃዊ መዋጮ ክፍያ ማሳሰቢያ (Payment Reminder)</b>
 ━━━━━━━━━━━━━━━━━━━━
 ${escapedTemplate}
 
 👤 <b>አባል፦</b> ${safeName} (<code>${safeId}</code>)
 📅 <b>የክፍያ ወር፦</b> ${safeMonth} ${year} ዓ.ም
 💵 <b>ወርሃዊ መዋጮ፦</b> <b>${amountStr} ብር</b>
-🏦 <b>የCBE ባንክ ሂሳብ፦</b> <code>${cbeAccount}</code> (${cbeName})
-
-${loginGuideHtml}`;
-  }
-
-  return `🔔 <b>የወርሃዊ መዋጮ ክፍያ ማሳሰቢያ (Monthly Payment Reminder)</b>
+🏦 <b>የCBE ባንክ ሂሳብ፦</b> <code>${cbeAccount}</code> (${cbeName})`;
+  } else {
+    reportOnlyHtml = `🔔 <b>የወርሃዊ መዋጮ ክፍያ ማሳሰቢያ (Monthly Payment Reminder)</b>
 ━━━━━━━━━━━━━━━━━━━━
 ውድ <b>${safeName}</b> (<code>${safeId}</code>)፤
 
@@ -4069,9 +4097,10 @@ ${loginGuideHtml}`;
 • <b>ሂሳብ ቁጥር፦</b> <code>${cbeAccount}</code>
 • <b>ስም፦</b> ${cbeName}
 
-📸 <i>ክፍያውን ከፈጸሙ በኋላ ደረሰኙን በአባል ገጽ (Member Portal) ወይም በዚሁ ቦት በመላክ ማስመዝገብ ይችላሉ።</i>
+📸 <i>ክፍያውን ከፈጸሙ በኋላ ደረሰኙን በአባል ገጽ (Member Portal) ወይም በዚሁ ቦት በመላክ ማስመዝገብ ይችላሉ።</i>`;
+  }
 
-${loginGuideHtml}`;
+  return sendMode === 'report_only' ? reportOnlyHtml : `${reportOnlyHtml}\n\n${loginGuideHtml}`;
 }
 
 function buildPlainShareReminderText(params: {
@@ -4080,16 +4109,24 @@ function buildPlainShareReminderText(params: {
   year: number;
   settingsDoc: any;
   customMessage?: string;
+  sendMode?: 'both' | 'report_only' | 'link_only';
 }): string {
-  const { member, monthName, year, settingsDoc, customMessage } = params;
+  const { member, monthName, year, settingsDoc, customMessage, sendMode = 'both' } = params;
   const cbeAccount = settingsDoc?.associationInfo?.cbeAccount || '1000778285146';
   const cbeName = settingsDoc?.associationInfo?.cbeAccountName || 'Aida, Ibrahim and zebiba';
   const amountStr = Number(member.expectedAmount || 0).toLocaleString();
   const loginGuidePlain = buildMemberLoginGuidePlainServer(member, member.personalUrl);
-  if (customMessage && customMessage.trim()) {
-    return `${customMessage.trim()}\n\nአባል: ${member.fullName} (${member.memberId})\nወር: ${monthName} ${year} ዓ.ም\nመጠን: ${amountStr} ብር\nCBE: ${cbeAccount} (${cbeName})\n\n${loginGuidePlain}`;
+
+  if (sendMode === 'link_only') {
+    return `ሰላም ${member.fullName} (${member.memberId})፤\n\n${loginGuidePlain}`;
   }
-  return `ውድ ${member.fullName} (${member.memberId})፤ የ${monthName} ${year} ዓ.ም ወርሃዊ መዋጮ (${amountStr} ብር) እስካሁን ስላልተከፈለ እባክዎ በCBE ሂሳብ ${cbeAccount} (${cbeName}) በመክፈል በግል ገጽዎ ያስመዝግቡ።\n\n${loginGuidePlain}`;
+
+  const reportOnlyPlain =
+    customMessage && customMessage.trim()
+      ? `${customMessage.trim()}\n\nአባል: ${member.fullName} (${member.memberId})\nወር: ${monthName} ${year} ዓ.ም\nመጠን: ${amountStr} ብር\nCBE: ${cbeAccount} (${cbeName})`
+      : `ውድ ${member.fullName} (${member.memberId})፤ የ${monthName} ${year} ዓ.ም ወርሃዊ መዋጮ (${amountStr} ብር) እስካሁን ስላልተከፈለ እባክዎ በCBE ሂሳብ ${cbeAccount} (${cbeName}) በመክፈል በግል ገጽዎ ያስመዝግቡ።`;
+
+  return sendMode === 'report_only' ? reportOnlyPlain : `${reportOnlyPlain}\n\n${loginGuidePlain}`;
 }
 
 async function dispatchUnpaidReminders(params: {
@@ -4098,6 +4135,7 @@ async function dispatchUnpaidReminders(params: {
   memberIds?: string[];
   customMessage?: string;
   skipPendingClaims?: boolean;
+  sendMode?: 'both' | 'report_only' | 'link_only';
   triggeredBy: string;
   triggerSource: 'manual' | 'auto_schedule';
 }) {
@@ -4107,6 +4145,7 @@ async function dispatchUnpaidReminders(params: {
     memberIds,
     customMessage,
     skipPendingClaims = false,
+    sendMode = 'both',
     triggeredBy,
     triggerSource,
   } = params;
@@ -4134,12 +4173,15 @@ async function dispatchUnpaidReminders(params: {
       year: data.year,
       settingsDoc: data.settingsDoc,
       customMessage,
+      sendMode,
     });
     const cleanHandle = String(member.telegramUsername || '').replace(/^@/, '');
     const directTelegramUrl = member.phone
       ? `https://t.me/${member.phone}?text=${encodeURIComponent(plainShareText)}`
       : cleanHandle
       ? `https://t.me/${cleanHandle}?text=${encodeURIComponent(plainShareText)}`
+      : sendMode === 'report_only'
+      ? `https://t.me/share/url?text=${encodeURIComponent(plainShareText)}`
       : `https://t.me/share/url?url=${encodeURIComponent(member.personalUrl)}&text=${encodeURIComponent(plainShareText)}`;
 
     if (!member.botLinked || !member.telegramChatId) {
@@ -4172,14 +4214,22 @@ async function dispatchUnpaidReminders(params: {
       year: data.year,
       settingsDoc: data.settingsDoc,
       customMessage,
+      sendMode,
     });
 
-    const keyboard = {
-      inline_keyboard: [
-        [{ text: '🌐 ወደ የግል አካውንቴ ግባ', url: member.personalUrl }],
-        [{ text: '💳 የባንክ መረጃ (CBE)', callback_data: 'cmd_payment_info' }],
-      ],
-    };
+    const keyboard =
+      sendMode === 'report_only'
+        ? {
+            inline_keyboard: [
+              [{ text: '💳 የባንክ መረጃ (CBE)', callback_data: 'cmd_payment_info' }],
+            ],
+          }
+        : {
+            inline_keyboard: [
+              [{ text: '🌐 ወደ የግል አካውንቴ ግባ', url: member.personalUrl }],
+              [{ text: '💳 የባንክ መረጃ (CBE)', callback_data: 'cmd_payment_info' }],
+            ],
+          };
 
     const tgRes = await sendTelegramMessage(member.telegramChatId, htmlMsg, keyboard);
     const ok = Boolean(tgRes?.ok);
@@ -4337,6 +4387,8 @@ app.post('/api/reminders/send-unpaid', async (req: Request, res: Response) => {
     const customMessage =
       typeof body.customMessage === 'string' ? body.customMessage.slice(0, 2000) : undefined;
     const skipPendingClaims = Boolean(body.skipPendingClaims);
+    const sendMode: 'both' | 'report_only' | 'link_only' =
+      body.sendMode === 'report_only' || body.sendMode === 'link_only' ? body.sendMode : 'both';
 
     const summary = await dispatchUnpaidReminders({
       month,
@@ -4344,6 +4396,7 @@ app.post('/api/reminders/send-unpaid', async (req: Request, res: Response) => {
       memberIds,
       customMessage,
       skipPendingClaims,
+      sendMode,
       triggeredBy: authCheck.name || authCheck.email || 'Secretary',
       triggerSource: body.triggerSource === 'auto_schedule' ? 'auto_schedule' : 'manual',
     });

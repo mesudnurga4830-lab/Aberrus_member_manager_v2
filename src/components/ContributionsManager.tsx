@@ -53,6 +53,8 @@ import {
   formatSinglePaymentTelegramReport,
   dispatchApprovedPaymentReportToGroup,
   getAppUrl,
+  buildMemberLinkOnlyMessage,
+  TelegramDispatchPayload,
 } from '../utils/telegramShare';
 import {
   isPaidStatus,
@@ -78,14 +80,7 @@ interface ContributionsManagerProps {
   onUpdateStatus: (id: string, newStatus: ContributionStatus) => void;
   onDeleteContribution: (id: string) => void;
   onOpenPrintReport: () => void;
-  onDispatchTelegram?: (payload: {
-    name: string;
-    role: string;
-    phone: string;
-    telegram?: string;
-    messageText: string;
-    directUrl: string;
-  }) => void;
+  onDispatchTelegram?: (payload: TelegramDispatchPayload) => void;
 }
 
 export const ContributionsManager: React.FC<ContributionsManagerProps> = ({
@@ -1826,20 +1821,35 @@ export const ContributionsManager: React.FC<ContributionsManagerProps> = ({
                     const directUrl = `${getAppUrl()}/?role=member&memberId=${encodeURIComponent(
                       selectedReceipt.memberId
                     )}`;
-                    const reportText = formatSinglePaymentTelegramReport(
+                    const reportOnlyText = formatSinglePaymentTelegramReport(
+                      selectedReceipt,
+                      m,
+                      liveContributions,
+                      settings,
+                      { includeDateTime: false, includeLoginGuide: false }
+                    );
+                    const bothText = formatSinglePaymentTelegramReport(
                       selectedReceipt,
                       m,
                       liveContributions,
                       settings,
                       { includeDateTime: false, includeLoginGuide: true, directUrl }
                     );
+                    const linkOnlyText = buildMemberLinkOnlyMessage(
+                      m || { id: selectedReceipt.memberId, fullName: selectedReceipt.memberName },
+                      directUrl
+                    );
                     onDispatchTelegram({
                       name: selectedReceipt.memberName,
                       role: `${selectedReceipt.type} ክፍያ ደረሰኝ`,
                       phone: m?.phone || '',
                       telegram: m?.telegram || '',
-                      messageText: reportText,
+                      messageText: bothText,
                       directUrl,
+                      reportOnlyText,
+                      linkOnlyText,
+                      bothText,
+                      defaultSendMode: 'both',
                     });
                   }}
                   className="px-4 py-2 rounded-lg bg-[#5A8FBB] hover:bg-[#517DA2] text-[#071E33] hover:text-white font-extrabold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"

@@ -18,6 +18,21 @@ import {
 } from './storage';
 import { getEthiopianMonthName, formatDisplayPaymentDateTime, formatPaymentDateTime } from './ethiopianCalendar';
 
+export type MemberSendMode = 'both' | 'report_only' | 'link_only';
+
+export interface TelegramDispatchPayload {
+  name: string;
+  role: string;
+  phone: string;
+  telegram?: string;
+  messageText: string;
+  directUrl: string;
+  reportOnlyText?: string;
+  linkOnlyText?: string;
+  bothText?: string;
+  defaultSendMode?: MemberSendMode;
+}
+
 export function buildChronologicalPeriodKey(year: number, month: number): number {
   // Association starts Hamle 2018 (month 11). If Month 1..10 appears in 2018, keep numeric order,
   // and place 2018-11, 2018-12, 2019-1, 2019-2... chronologically.
@@ -322,6 +337,22 @@ export function buildMemberLoginGuideText(
 3. ቢያንስ 6 ፊደላት ወይም ቁጥሮች ያሉት አዲስ የይለፍ ቃል አስገብተው «አዲሱን የይለፍ ቃል መዝግብ» ይጫኑ።`;
 }
 
+export function buildMemberLinkOnlyMessage(
+  member: { id?: string; fullName?: string; phone?: string; phoneNumber?: string },
+  loginUrl?: string
+): string {
+  const targetUrl = loginUrl || getAppUrl();
+  const displayName = String(member?.fullName || 'አባል').trim();
+  const guide = buildMemberLoginGuideText(member, targetUrl);
+  return `ሰላም ${displayName}፤
+
+የአበሩስ አንድነት ማህበር (አሲያ መስኡድ አፕ) የግል መለያ መግቢያ ሊንክዎ እና መመሪያዎ እንደሚከተለው ተዘጋጅቷል፦
+
+${guide}
+
+— የአበሩስ አንድነት ማህበር`;
+}
+
 /**
  * Formats an individual payment receipt message for Telegram according to strict rules:
  * - Monthly ('ወርሃዊ'): Shows ONLY paid amount, month name, and payment date (NO remaining balance).
@@ -573,11 +604,15 @@ export async function dispatchApprovedPaymentReportToGroup(params: {
 export function shareAppLinkToMember(
   member: Member,
   allContributions: Contribution[] = getContributions(),
-  settings: SettingsRates = getSettings()
+  settings: SettingsRates = getSettings(),
+  sendMode: MemberSendMode = 'both'
 ): {
   url: string;
   directUrl: string;
   text: string;
+  reportOnlyText: string;
+  linkOnlyText: string;
+  bothText: string;
   phoneTelegramUrl: string;
   smsUrl: string;
 } {
@@ -648,7 +683,27 @@ ${monthlySummary.text}
 
   const loginGuideSection = buildMemberLoginGuideText(member, directUrl);
 
-  const text = `ሰላም ${member.fullName}፤
+  const reportOnlyText = `ሰላም ${member.fullName}፤
+
+የአበሩስ አንድነት ማህበር (አሲያ መስኡድ አፕ) ወቅታዊ የክፍያ ሁኔታዎ ሪፖርት እንደሚከተለው ተዘጋጅቷል፦
+
+📋 የአባል መረጃ፡
+• የአባል መታወቂያ፡ ${member.id}
+• ቤተሰብ፡ ${member.familyName} (${member.isSpouse ? 'የትዳር አጋር' : `${member.generation}ኛ ትውልድ`})
+• የክፍያ መጀመሪያ ቀን፡ ሀምሌ 01፣ 2018 ዓ.ም
+
+${statusSection}
+• አጠቃላይ የተከፈለ ድምር፡ ${totalPaidSoFar.toLocaleString()} ብር
+
+🏦 የኢትዮጵያ ንግድ ባንክ (CBE) ይፋዊ ሂሳብ፡
+• ሂሳብ ቁጥር፡ 1000778285146
+• ስም፡ Aida, Ibrahim and zebiba
+
+ማሳሰቢያ፡ ክፍያዎ ሲጠናቀቅ የደረሰኝ ቁጥር በቴሌግራም ወይም በስልክ ለቤተሰብ ወኪልዎ ወይም ለአስተዳዳሪው ያሳውቁ።
+
+— የአበሩስ አንድነት ማህበር`;
+
+  const bothText = `ሰላም ${member.fullName}፤
 
 የአበሩስ አንድነት ማህበር (አሲያ መስኡድ አፕ) ወቅታዊ የክፍያ ሁኔታዎ እና የግል መረጃ መተግበሪያ ሊንክ እንደሚከተለው ተዘጋጅቷል፦
 
@@ -670,11 +725,31 @@ ${loginGuideSection}
 
 — የአበሩስ አንድነት ማህበር`;
 
-  const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(directUrl)}&text=${encodeURIComponent(text)}`;
+  const linkOnlyText = buildMemberLinkOnlyMessage(member, directUrl);
+  const text =
+    sendMode === 'report_only'
+      ? reportOnlyText
+      : sendMode === 'link_only'
+      ? linkOnlyText
+      : bothText;
+
+  const shareUrl =
+    sendMode === 'report_only'
+      ? `https://t.me/share/url?text=${encodeURIComponent(text)}`
+      : `https://t.me/share/url?url=${encodeURIComponent(directUrl)}&text=${encodeURIComponent(text)}`;
   const phoneTelegramUrl = getTelegramPhoneUrl(member.phone || '');
   const smsUrl = getSmsUrl(member.phone || '', text);
 
-  return { url: shareUrl, directUrl, text, phoneTelegramUrl, smsUrl };
+  return {
+    url: shareUrl,
+    directUrl,
+    text,
+    reportOnlyText,
+    linkOnlyText,
+    bothText,
+    phoneTelegramUrl,
+    smsUrl,
+  };
 }
 
 /**

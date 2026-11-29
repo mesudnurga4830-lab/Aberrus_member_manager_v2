@@ -38,6 +38,7 @@ import {
   formatBulkPaymentTelegramReport,
   dispatchApprovedPaymentReportToGroup,
   getAppUrl,
+  TelegramDispatchPayload,
 } from '../utils/telegramShare';
 import { AdminEditMemberModal } from './AdminEditMemberModal';
 import { BulkPaySelectedModal } from './BulkPaySelectedModal';
@@ -77,14 +78,7 @@ interface MembersListProps {
   onUpdateMember: (id: string, updates: Partial<Member>) => void;
   onToggleMonthlyStatus: (memberId: string, month: number, year: number, markPaid: boolean) => void;
   onToggleGenStatus: (memberId: string, markPaid: boolean) => void;
-  onDispatchTelegram?: (payload: {
-    name: string;
-    role: string;
-    phone: string;
-    telegram?: string;
-    messageText: string;
-    directUrl: string;
-  }) => void;
+  onDispatchTelegram?: (payload: TelegramDispatchPayload) => void;
 }
 
 // Helper to normalize phone numbers for fast real-time search
@@ -1149,6 +1143,10 @@ export const MembersList: React.FC<MembersListProps> = ({
                                   telegram: member.telegram || '',
                                   messageText: payload.text,
                                   directUrl: payload.directUrl,
+                                  reportOnlyText: payload.reportOnlyText,
+                                  linkOnlyText: payload.linkOnlyText,
+                                  bothText: payload.bothText,
+                                  defaultSendMode: 'both',
                                 });
                               } else {
                                 window.open(payload.url, '_blank');

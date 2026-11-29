@@ -24,6 +24,9 @@ import {
   Sparkles,
   Users,
   AlertCircle,
+  FileText,
+  Link2,
+  Layers,
 } from 'lucide-react';
 import { Contribution, Family, Member, NotificationLog, SettingsRates } from '../types';
 import {
@@ -41,8 +44,10 @@ import {
 import { auth, getNotificationLogsFromFirestore } from '../firebase';
 import {
   buildMemberLoginGuideText,
+  buildMemberLinkOnlyMessage,
   getAppUrl,
   normalizeEthiopianPhone,
+  MemberSendMode,
 } from '../utils/telegramShare';
 
 interface SecretaryRemindersPanelProps {
@@ -121,6 +126,7 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
   const [skipPendingClaims, setSkipPendingClaims] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [linkFilter, setLinkFilter] = useState<'all' | 'bot_linked' | 'manual_only'>('all');
+  const [sendMode, setSendMode] = useState<MemberSendMode>('both');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   // Schedule & template settings
@@ -305,14 +311,23 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
         `${appUrl}/login?token=${encodeURIComponent(m.loginToken || m.id)}`;
 
       const loginGuide = buildMemberLoginGuideText(m, personalUrl);
-      const plainText = customMessage.trim()
-        ? `${customMessage.trim()}\n\nአባል: ${m.fullName} (${m.id})\nወር: ${monthName} ${selectedYear} ዓ.ም\nመጠን: ${expectedAmount.toLocaleString()} ብር\nCBE: ${cbeAccount} (${cbeName})\n\n${loginGuide}`
-        : `ውድ ${m.fullName} (${m.id})፤ የ${monthName} ${selectedYear} ዓ.ም ወርሃዊ መዋጮ (${expectedAmount.toLocaleString()} ብር) እስካሁን ስላልተከፈለ እባክዎ በCBE ሂሳብ ${cbeAccount} (${cbeName}) በመክፈል በግል ገጽዎ ያስመዝግቡ።\n\n${loginGuide}`;
+      const reportOnlyText = customMessage.trim()
+        ? `${customMessage.trim()}\n\nአባል: ${m.fullName} (${m.id})\nወር: ${monthName} ${selectedYear} ዓ.ም\nመጠን: ${expectedAmount.toLocaleString()} ብር\nCBE: ${cbeAccount} (${cbeName})`
+        : `ውድ ${m.fullName} (${m.id})፤ የ${monthName} ${selectedYear} ዓ.ም ወርሃዊ መዋጮ (${expectedAmount.toLocaleString()} ብር) እስካሁን ስላልተከፈለ እባክዎ በCBE ሂሳብ ${cbeAccount} (${cbeName}) በመክፈል በግል ገጽዎ ያስመዝግቡ።`;
+      const linkOnlyText = buildMemberLinkOnlyMessage(m, personalUrl);
+      const plainText =
+        sendMode === 'report_only'
+          ? reportOnlyText
+          : sendMode === 'link_only'
+          ? linkOnlyText
+          : `${reportOnlyText}\n\n${loginGuide}`;
 
       const directTelegramUrl = normalizedPhone
         ? `https://t.me/${normalizedPhone}?text=${encodeURIComponent(plainText)}`
         : cleanHandle
         ? `https://t.me/${cleanHandle}?text=${encodeURIComponent(plainText)}`
+        : sendMode === 'report_only'
+        ? `https://t.me/share/url?text=${encodeURIComponent(plainText)}`
         : `https://t.me/share/url?url=${encodeURIComponent(personalUrl)}&text=${encodeURIComponent(plainText)}`;
 
       rows.push({
@@ -341,6 +356,7 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
     familyMap,
     customMessage,
     monthName,
+    sendMode,
   ]);
 
   const filteredUnpaidRows = useMemo(() => {
@@ -451,6 +467,7 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
           memberIds: idsToSend,
           customMessage: customMessage.trim() || undefined,
           skipPendingClaims,
+          sendMode,
           triggerSource: 'manual',
         }),
       });
@@ -886,6 +903,51 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="የመላኪያ አማራጭ"
+              className="inline-flex items-center gap-1 p-1 rounded-xl bg-white border border-[#517DA2]/45"
+            >
+              <button
+                type="button"
+                aria-pressed={sendMode === 'report_only'}
+                onClick={() => setSendMode('report_only')}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                  sendMode === 'report_only'
+                    ? 'bg-[#155544] text-white'
+                    : 'text-neutral-900 hover:bg-neutral-100'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>ሪፖርት ብቻ</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={sendMode === 'link_only'}
+                onClick={() => setSendMode('link_only')}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                  sendMode === 'link_only'
+                    ? 'bg-[#517DA2] text-white'
+                    : 'text-neutral-900 hover:bg-neutral-100'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span>ሊንክ ብቻ</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={sendMode === 'both'}
+                onClick={() => setSendMode('both')}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                  sendMode === 'both'
+                    ? 'bg-[#83257B] text-white'
+                    : 'text-neutral-900 hover:bg-neutral-100'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>ሁለቱንም</span>
+              </button>
+            </div>
             <button
               type="button"
               onClick={selectBotLinkedOnly}

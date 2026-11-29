@@ -7,14 +7,19 @@ import React from 'react';
 import { X, Printer, Download, Share2, Check, Send } from 'lucide-react';
 import { Member } from '../types';
 import { generateSvgQRCode } from '../utils/qrCode';
-import { shareAppLinkToMember } from '../utils/telegramShare';
+import { shareAppLinkToMember, TelegramDispatchPayload } from '../utils/telegramShare';
 
 interface QRCodeModalProps {
   member: Member;
   onClose: () => void;
+  onDispatchTelegram?: (payload: TelegramDispatchPayload) => void;
 }
 
-export const QRCodeModal: React.FC<QRCodeModalProps> = ({ member, onClose }) => {
+export const QRCodeModal: React.FC<QRCodeModalProps> = ({
+  member,
+  onClose,
+  onDispatchTelegram,
+}) => {
   const [copied, setCopied] = React.useState(false);
   const qrData = `ABARRUS-MEMBER:${member.id}|${member.fullName}|GEN:${member.generation}|FAM:${member.familyName}`;
   const qrSvg = generateSvgQRCode(qrData, 220);
@@ -30,8 +35,27 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({ member, onClose }) => 
   };
 
   const handleShareTelegram = () => {
-    const { url } = shareAppLinkToMember(member);
-    window.open(url, '_blank');
+    const payload = shareAppLinkToMember(member);
+    if (onDispatchTelegram) {
+      onDispatchTelegram({
+        name: member.fullName,
+        role: member.isSpouse
+          ? 'የትዳር አጋር'
+          : member.isMinor
+          ? 'ልጅ (<18)'
+          : `${member.generation}ኛ ትውልድ አባል`,
+        phone: member.phone || '',
+        telegram: member.telegram || '',
+        messageText: payload.text,
+        directUrl: payload.directUrl,
+        reportOnlyText: payload.reportOnlyText,
+        linkOnlyText: payload.linkOnlyText,
+        bothText: payload.bothText,
+        defaultSendMode: 'both',
+      });
+    } else {
+      window.open(payload.url, '_blank');
+    }
   };
 
   return (
