@@ -36,11 +36,14 @@ import {
   UserRole,
   ComplaintRecord,
   RoleAssignment,
+  UserPresenceRecord,
+  LoginMethodType,
 } from './types';
 import {
   EffectiveAccess,
   getAllowedTabsForAccess,
   getDefaultLandingTab,
+  getRoleDisplayLabel,
   hasAppPermission,
   resolveEffectiveAccess,
 } from './utils/roles';
@@ -64,6 +67,7 @@ import { ChangeAdminPinModal } from './components/ChangeAdminPinModal';
 import { LeadershipView } from './components/LeadershipView';
 import { DataCorrectionView } from './components/DataCorrectionView';
 import { RoleManagementView } from './components/RoleManagementView';
+import { OnlineUsersMonitor, isPresenceUserOnline } from './components/OnlineUsersMonitor';
 import { TelegramDispatchModal } from './components/TelegramDispatchModal';
 import { BulkImportModal } from './components/BulkImportModal';
 import { AdminMemberPaymentManagerModal } from './components/AdminMemberPaymentManagerModal';
@@ -102,6 +106,10 @@ import {
   markAllComplaintsAsReadInFirestore,
   getMyRoleAssignmentsFromFirestore,
   subscribeToMyRoleAssignments,
+  upsertUserPresence,
+  markUserPresenceOffline,
+  sendOfflinePresenceKeepalive,
+  subscribeToUserPresence,
 } from './firebase';
 import type { User as FirebaseUser } from 'firebase/auth';
 import {
@@ -173,6 +181,13 @@ export default function App() {
     () => getDefaultLandingTab(effectiveAccess),
     [effectiveAccess]
   );
+
+  // Super Admin real-time online users monitoring states
+  const [presenceUsers, setPresenceUsers] = useState<UserPresenceRecord[]>([]);
+  const [isPresenceLoading, setIsPresenceLoading] = useState<boolean>(false);
+  const [presenceError, setPresenceError] = useState<string | null>(null);
+  const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
+  const cachedIdTokenRef = useRef<string | null>(null);
 
   // Admin real-time complaint notification states
   const [adminComplaints, setAdminComplaints] = useState<ComplaintRecord[]>([]);
@@ -355,11 +370,21 @@ export default function App() {
   }, []);
 
   const handleLogout = async () => {
+    const uid = authFirebaseUser?.uid;
+    if (uid) {
+      try {
+        await markUserPresenceOffline(uid);
+      } catch (err) {
+        console.warn('Presence offline update on logout notice:', err);
+      }
+    }
     try {
       await signOut(auth);
     } catch (err) {
       console.warn('Sign out notice:', err);
     }
+    cachedIdTokenRef.current = null;
+    setPresenceUsers([]);
     setAuthFirebaseUser(null);
     setSelectedPortalMemberId('');
     try {
@@ -603,6 +628,136 @@ export default function App() {
 
     return () => unsubRoles();
   }, [isAuthChecking, authFirebaseUser]);
+
+  const activeMatchedMember =
+    matchedAuthMemberRef.current ||
+    members.find((m) => m.id === selectedPortalMemberId) ||
+    null;
+  const activeMatchedMemberId = activeMatchedMember?.id || '';
+  const activeMatchedMemberPhone = activeMatchedMember?.phone || '';
+
+  // Real-time User Presence Heartbeat (every 60s) & Tab-Close Offline Tracking for EVERY logged-in user
+  useEffect(() => {
+    if (isAuthChecking || !authFirebaseUser || isLoginPage || authAccessError) {
+      return;
+    }
+
+    const uid = authFirebaseUser.uid;
+    const rawEmail = String(authFirebaseUser.email || '').trim().toLowerCase();
+    const isGoogleMethod =
+      authFirebaseUser.providerData?.some((p) => p.providerId === 'google.com') ||
+      Boolean(rawEmail && !rawEmail.endsWith('@abarrus.local'));
+    const loginMethod: LoginMethodType = isGoogleMethod ? 'google' : 'phone_pin';
+
+    const derivedPhoneFromDummy = rawEmail.endsWith('@abarrus.local')
+      ? normalizePhoneNumber(rawEmail.replace(/@abarrus\.local$/i, ''))
+      : '';
+    const resolvedPhone =
+      activeMatchedMemberPhone ||
+      derivedPhoneFromDummy ||
+      effectiveAccess.assignment?.phone ||
+      '';
+    const resolvedEmail =
+      rawEmail && !rawEmail.endsWith('@abarrus.local')
+        ? rawEmail
+        : effectiveAccess.assignment?.email || '';
+
+    const syncPresenceNow = () => {
+      void upsertUserPresence({
+        userId: uid,
+        memberId: activeMatchedMemberId || effectiveAccess.assignment?.memberId,
+        fullName: currentUserName,
+        phone: resolvedPhone,
+        email: resolvedEmail,
+        role: effectiveAccess.appRole,
+        roleLabel: getRoleDisplayLabel(effectiveAccess.appRole, 'am'),
+        loginMethod,
+        isOnline: true,
+      });
+
+      void authFirebaseUser
+        .getIdToken()
+        .then((token) => {
+          cachedIdTokenRef.current = token;
+        })
+        .catch(() => {});
+    };
+
+    syncPresenceNow();
+    const heartbeatTimer = window.setInterval(syncPresenceNow, 60_000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncPresenceNow();
+      }
+    };
+
+    let offlineSent = false;
+    const handleTabUnload = () => {
+      if (offlineSent) return;
+      offlineSent = true;
+      void markUserPresenceOffline(uid);
+      sendOfflinePresenceKeepalive(uid, cachedIdTokenRef.current);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handleTabUnload);
+    window.addEventListener('beforeunload', handleTabUnload);
+
+    return () => {
+      window.clearInterval(heartbeatTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handleTabUnload);
+      window.removeEventListener('beforeunload', handleTabUnload);
+    };
+  }, [
+    isAuthChecking,
+    authFirebaseUser,
+    isLoginPage,
+    authAccessError,
+    effectiveAccess.appRole,
+    effectiveAccess.assignment?.memberId,
+    effectiveAccess.assignment?.phone,
+    effectiveAccess.assignment?.email,
+    currentUserName,
+    activeMatchedMemberId,
+    activeMatchedMemberPhone,
+  ]);
+
+  // Super Admin ONLY: Real-time listener for 'user_presence' collection
+  useEffect(() => {
+    if (isAuthChecking || !authFirebaseUser || !effectiveAccess.isMasterAdmin) {
+      setPresenceUsers([]);
+      setIsPresenceLoading(false);
+      setPresenceError(null);
+      return;
+    }
+
+    setIsPresenceLoading(true);
+    setPresenceError(null);
+
+    const unsubPresence = subscribeToUserPresence(
+      (users) => {
+        setPresenceUsers(users);
+        setPresenceNowMs(Date.now());
+        setIsPresenceLoading(false);
+      },
+      (err) => {
+        console.warn('[App Presence Subscription Error]:', err);
+        setPresenceError('የተጠቃሚዎችን የመስመር ላይ ሁኔታ ከFirestore ማንበብ አልተቻለም።');
+        setIsPresenceLoading(false);
+      }
+    );
+
+    const tickTimer = window.setInterval(() => {
+      setPresenceNowMs(Date.now());
+    }, 15_000);
+
+    return () => {
+      unsubPresence();
+      window.clearInterval(tickTimer);
+    };
+  }, [isAuthChecking, authFirebaseUser, effectiveAccess.isMasterAdmin]);
 
   // Real-time Admin Notification listener for newly submitted Member Complaints
   useEffect(() => {
@@ -1273,6 +1428,11 @@ export default function App() {
         permissions={effectiveAccess.permissions}
         isMasterAdmin={effectiveAccess.isMasterAdmin}
         allowedTabs={allowedTabs}
+        onlineUsersCount={
+          effectiveAccess.isMasterAdmin
+            ? presenceUsers.filter((u) => isPresenceUserOnline(u, presenceNowMs)).length
+            : undefined
+        }
       />
 
       {/* Real-time Admin Floating Alert Banner when a Member submits a Complaint */}
@@ -1526,6 +1686,9 @@ export default function App() {
                   setSelectedHeadFamilyId(famId);
                   setCurrentTab('heads');
                 }}
+                presenceUsers={effectiveAccess.isMasterAdmin ? presenceUsers : undefined}
+                isPresenceLoading={effectiveAccess.isMasterAdmin ? isPresenceLoading : false}
+                presenceError={effectiveAccess.isMasterAdmin ? presenceError : null}
               />
             )}
 
@@ -1693,6 +1856,17 @@ export default function App() {
                   />
                 </ErrorBoundary>
               )}
+
+            {currentTab === 'online_users' && effectiveAccess.isMasterAdmin && (
+              <ErrorBoundary fallbackTitle="የተጠቃሚዎች ክትትል ገጽ ስህተት (Online Users Monitor Error)">
+                <OnlineUsersMonitor
+                  users={presenceUsers}
+                  isLoading={isPresenceLoading}
+                  error={presenceError}
+                  lang={lang}
+                />
+              </ErrorBoundary>
+            )}
           </>
         )}
       </main>

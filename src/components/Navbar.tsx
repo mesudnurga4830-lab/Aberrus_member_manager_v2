@@ -28,6 +28,7 @@ import {
   ArrowRight,
   Clock,
   UserCog,
+  Activity,
 } from 'lucide-react';
 import { AppRoleType, ComplaintRecord, PermissionKey, UserRole } from '../types';
 import { getRoleDisplayLabel, hasAppPermission } from '../utils/roles';
@@ -55,6 +56,7 @@ interface NavbarProps {
   permissions?: PermissionKey[];
   isMasterAdmin?: boolean;
   allowedTabs?: string[];
+  onlineUsersCount?: number;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -77,6 +79,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   permissions = [],
   isMasterAdmin = false,
   allowedTabs,
+  onlineUsersCount,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -179,6 +182,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         return isEn ? 'Automations & Telegram' : 'ቴሌግራም አውቶሜሽን';
       case 'roles':
         return isEn ? 'Role Management' : 'የሚና እና ፍቃድ አስተዳደር';
+      case 'online_users':
+        return isEn ? 'Online Users Monitor' : 'መስመር ላይ ያሉ ተጠቃሚዎች';
       default:
         return isEn ? 'Abarrus Unity' : 'የአበሩስ አንድነት ማህበር';
     }
@@ -192,11 +197,14 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'contributions', label: isEn ? 'Payments' : 'ክፍያዎች', icon: CreditCard },
     { id: 'unpaid', label: isEn ? 'Status Lists' : 'የከፈሉ/ያልከፈሉ', icon: ListChecks },
     { id: 'roles', label: isEn ? 'Roles' : 'ሚናዎች', icon: UserCog },
+    { id: 'online_users', label: isEn ? 'Online Users' : 'ተጠቃሚዎች ክትትል', icon: Activity },
   ];
 
-  const visibleNavItems = allowedTabs
-    ? navItems.filter((item) => allowedTabs.includes(item.id))
-    : navItems.filter((item) => item.id !== 'roles' || isMasterAdmin);
+  const visibleNavItems = (
+    allowedTabs
+      ? navItems.filter((item) => allowedTabs.includes(item.id))
+      : navItems.filter((item) => item.id !== 'roles' || isMasterAdmin)
+  ).filter((item) => item.id !== 'online_users' || isMasterAdmin);
 
   const showNavLinks = userRole === 'admin' || visibleNavItems.length > 1;
   const canSeeComplaintBell =
@@ -500,17 +508,23 @@ export const Navbar: React.FC<NavbarProps> = ({
               <div className="hidden lg:flex items-center gap-1 ml-2">
                 {visibleNavItems.map((item) => {
                   const isActive = currentTab === item.id;
+                  const showOnlineBadge = item.id === 'online_users' && isMasterAdmin && typeof onlineUsersCount === 'number';
                   return (
                     <button
                       key={item.id}
                       onClick={() => onSelectTab(item.id)}
-                      className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${
+                      className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap ${
                         isActive
                           ? 'bg-[#FFD700] text-[#1B5E20] font-bold'
                           : 'text-white/85 hover:text-white hover:bg-white/10'
                       }`}
                     >
-                      {item.label}
+                      <span>{item.label}</span>
+                      {showOnlineBadge && (
+                        <span className="px-1.5 py-0.2 rounded-full bg-[#1DAB61] text-[#042116] font-mono text-[10px] font-black tabular-nums">
+                          {onlineUsersCount}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -538,6 +552,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = currentTab === item.id;
+                const showOnlineBadge = item.id === 'online_users' && isMasterAdmin && typeof onlineUsersCount === 'number';
                 return (
                   <button
                     key={item.id}
@@ -545,14 +560,21 @@ export const Navbar: React.FC<NavbarProps> = ({
                       onSelectTab(item.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`p-2 rounded-lg text-left flex items-center gap-2 font-semibold ${
+                    className={`p-2 rounded-lg text-left flex items-center justify-between gap-2 font-semibold ${
                       isActive
                         ? 'bg-[#FFD700] text-[#1B5E20] font-bold shadow-xs'
                         : 'text-white/90 hover:bg-white/10'
                     }`}
                   >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {showOnlineBadge && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-[#1DAB61] text-[#042116] font-mono text-[10px] font-black tabular-nums shrink-0">
+                        {onlineUsersCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}

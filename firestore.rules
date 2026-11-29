@@ -72,6 +72,33 @@ service cloud.firestore {
         && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 
+    function isVerifiedOrPhoneAuthUser() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        (request.auth.token.email is string && request.auth.token.email.matches('.*@abarrus\\.local$'))
+      );
+    }
+
+    function isValidUserPresence(data) {
+      return data.keys().hasAll(['userId', 'fullName', 'role', 'loginMethod', 'isOnline', 'lastSeen'])
+        && data.keys().hasOnly([
+          'userId', 'memberId', 'fullName', 'phone', 'email',
+          'role', 'roleLabel', 'loginMethod', 'isOnline', 'lastSeen', 'updatedAt'
+        ])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.userId == request.auth.uid
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.role in ['super_admin', 'co_admin', 'finance_officer', 'secretary', 'family_head', 'member']
+        && data.loginMethod in ['phone_pin', 'google']
+        && data.isOnline is bool
+        && data.lastSeen == request.time
+        && (!('memberId' in data) || (data.memberId is string && data.memberId.size() <= 128))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('roleLabel' in data) || (data.roleLabel is string && data.roleLabel.size() <= 80))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
     // Default deny all
     match /{document=**} {
       allow read, write: if false;
@@ -160,6 +187,26 @@ service cloud.firestore {
 
     match /emailLogs/{logId} {
       allow read, write: if true;
+    }
+
+    // Real-time User Presence & Online Status (Super Admin list access only)
+    match /user_presence/{presenceId} {
+      allow get: if isValidId(presenceId) && (isMasterAdmin() || (isSignedIn() && request.auth.uid == presenceId));
+      allow list: if isMasterAdmin();
+      allow create: if isVerifiedOrPhoneAuthUser()
+        && isValidId(presenceId)
+        && request.auth.uid == presenceId
+        && isValidUserPresence(incoming());
+      allow update: if isVerifiedOrPhoneAuthUser()
+        && isValidId(presenceId)
+        && request.auth.uid == presenceId
+        && isValidUserPresence(incoming())
+        && incoming().userId == existing().userId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'memberId', 'fullName', 'phone', 'email',
+          'role', 'roleLabel', 'loginMethod', 'isOnline', 'lastSeen', 'updatedAt'
+        ]);
+      allow delete: if isMasterAdmin() && isValidId(presenceId);
     }
   }
 }

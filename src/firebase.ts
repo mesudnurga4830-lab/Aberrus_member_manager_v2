@@ -23,6 +23,7 @@ import {
   orderBy,
   onSnapshot,
   writeBatch,
+  serverTimestamp,
   Firestore,
 } from 'firebase/firestore';
 import {
@@ -49,6 +50,9 @@ import {
   ContributionType,
   ComplaintRecord,
   RoleAssignment,
+  AppRoleType,
+  LoginMethodType,
+  UserPresenceRecord,
 } from './types';
 import { initialSettings, initialMembers } from './data/initialData';
 import { getMembers, saveMembers, addMembersBatch, addContributionsBatch, updateMember, isPendingStatus } from './utils/storage';
@@ -203,6 +207,12 @@ export const getAccessToken = async (): Promise<string | null> => {
 };
 
 export const logoutGoogle = async () => {
+  const uid = auth.currentUser?.uid;
+  if (uid) {
+    try {
+      await markUserPresenceOffline(uid);
+    } catch {}
+  }
   await signOut(auth);
   cachedAccessToken = null;
 };
@@ -280,6 +290,7 @@ export const NOTIFICATION_LOGS_COLLECTION = 'notificationLogs';
 export const MASTER_RECEIPTS_COLLECTION = 'masterReceipts';
 export const ROLE_ASSIGNMENTS_COLLECTION = 'roleAssignments';
 export const ROLE_MANAGERS_COLLECTION = 'roleManagers';
+export const USER_PRESENCE_COLLECTION = 'user_presence';
 
 /**
  * 1. QUERY CODE USED FOR MEMBER LOGIN BY TOKEN OR ID OR PHONE
@@ -3205,6 +3216,182 @@ export function subscribeToMyRoleAssignments(
   };
 }
 
+// ═══════════════════════════════════════════════════════════════════════════════
+// REAL-TIME USER PRESENCE & ACTIVITY MONITORING (user_presence collection)
+// ═══════════════════════════════════════════════════════════════════════════════
 
+export interface UpsertUserPresenceParams {
+  userId: string;
+  memberId?: string;
+  fullName: string;
+  phone?: string;
+  email?: string;
+  role: AppRoleType;
+  roleLabel?: string;
+  loginMethod: LoginMethodType;
+  isOnline?: boolean;
+}
 
+function resolveTimestampMs(rawLastSeen: any, fallbackIso?: string): number {
+  if (rawLastSeen && typeof rawLastSeen.toMillis === 'function') {
+    return rawLastSeen.toMillis();
+  }
+  if (rawLastSeen && typeof rawLastSeen.seconds === 'number') {
+    return rawLastSeen.seconds * 1000 + Math.floor((rawLastSeen.nanoseconds || 0) / 1e6);
+  }
+  if (rawLastSeen instanceof Date) {
+    return rawLastSeen.getTime();
+  }
+  if (typeof rawLastSeen === 'number' && Number.isFinite(rawLastSeen)) {
+    return rawLastSeen;
+  }
+  if (typeof rawLastSeen === 'string' && rawLastSeen.trim()) {
+    const parsed = Date.parse(rawLastSeen);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  if (fallbackIso) {
+    const parsedFallback = Date.parse(fallbackIso);
+    if (!Number.isNaN(parsedFallback)) return parsedFallback;
+  }
+  return 0;
+}
 
+export async function upsertUserPresence(params: UpsertUserPresenceParams): Promise<void> {
+  const currentUid = auth.currentUser?.uid;
+  if (!params.userId || !currentUid || currentUid !== params.userId) return;
+
+  const cleanUid = String(params.userId).trim().slice(0, 128);
+  if (!/^[a-zA-Z0-9_-]+$/.test(cleanUid)) return;
+
+  const cleanName = String(params.fullName || 'አባል / Member').trim().slice(0, 120) || 'Member';
+  const cleanPhone = params.phone ? String(params.phone).trim().slice(0, 40) : '';
+  const cleanEmail = params.email ? String(params.email).trim().toLowerCase().slice(0, 160) : '';
+  const cleanMemberId = params.memberId ? String(params.memberId).trim().slice(0, 128) : '';
+  const cleanRoleLabel = params.roleLabel ? String(params.roleLabel).trim().slice(0, 80) : '';
+  const nowIso = new Date().toISOString();
+
+  const payload: Record<string, any> = {
+    userId: cleanUid,
+    fullName: cleanName,
+    role: params.role,
+    loginMethod: params.loginMethod,
+    isOnline: params.isOnline !== false,
+    lastSeen: serverTimestamp(),
+    updatedAt: nowIso,
+  };
+
+  if (cleanMemberId) payload.memberId = cleanMemberId;
+  if (cleanPhone) payload.phone = cleanPhone;
+  if (cleanEmail) payload.email = cleanEmail;
+  if (cleanRoleLabel) payload.roleLabel = cleanRoleLabel;
+
+  const path = `${USER_PRESENCE_COLLECTION}/${cleanUid}`;
+  await safeClientFirestoreWrite(
+    () => setDoc(doc(db, USER_PRESENCE_COLLECTION, cleanUid), payload, { merge: false }),
+    `updating user presence ${path}`
+  );
+}
+
+export async function markUserPresenceOffline(userId: string): Promise<void> {
+  const currentUid = auth.currentUser?.uid;
+  if (!userId || !currentUid || currentUid !== userId) return;
+
+  const cleanUid = String(userId).trim().slice(0, 128);
+  if (!/^[a-zA-Z0-9_-]+$/.test(cleanUid)) return;
+
+  const nowIso = new Date().toISOString();
+  try {
+    await updateDoc(doc(db, USER_PRESENCE_COLLECTION, cleanUid), {
+      isOnline: false,
+      lastSeen: serverTimestamp(),
+      updatedAt: nowIso,
+    });
+  } catch (err) {
+    console.warn(`[Presence] markUserPresenceOffline notice for ${cleanUid}:`, err);
+  }
+}
+
+export function sendOfflinePresenceKeepalive(userId: string, idToken: string | null): void {
+  if (!userId || !idToken || typeof fetch === 'undefined') return;
+  const cleanUid = String(userId).trim().slice(0, 128);
+  if (!/^[a-zA-Z0-9_-]+$/.test(cleanUid)) return;
+
+  const projectId = firebaseConfig.projectId;
+  const databaseId = firebaseConfig.firestoreDatabaseId || '(default)';
+  const docName = `projects/${projectId}/databases/${databaseId}/documents/${USER_PRESENCE_COLLECTION}/${cleanUid}`;
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${databaseId}/documents:commit`;
+  const nowIso = new Date().toISOString();
+
+  try {
+    void fetch(url, {
+      method: 'POST',
+      keepalive: true,
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        writes: [
+          {
+            update: {
+              name: docName,
+              fields: {
+                isOnline: { booleanValue: false },
+                updatedAt: { stringValue: nowIso },
+              },
+            },
+            updateMask: {
+              fieldPaths: ['isOnline', 'updatedAt'],
+            },
+            updateTransforms: [
+              {
+                fieldPath: 'lastSeen',
+                setToServerValue: 'REQUEST_TIME',
+              },
+            ],
+          },
+        ],
+      }),
+    }).catch(() => {});
+  } catch {}
+}
+
+export function subscribeToUserPresence(
+  onData: (users: UserPresenceRecord[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  return onSnapshot(
+    collection(db, USER_PRESENCE_COLLECTION),
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: UserPresenceRecord[] = snapshot.docs.map((d) => {
+        const raw = d.data() as any;
+        const lastSeenMs = resolveTimestampMs(raw.lastSeen, raw.updatedAt) || (snapshot.metadata.hasPendingWrites ? Date.now() : 0);
+        return {
+          userId: String(raw.userId || d.id),
+          memberId: raw.memberId ? String(raw.memberId) : undefined,
+          fullName: String(raw.fullName || 'ተጠቃሚ'),
+          phone: raw.phone ? String(raw.phone) : undefined,
+          email: raw.email ? String(raw.email) : undefined,
+          role: (raw.role || 'member') as AppRoleType,
+          roleLabel: raw.roleLabel ? String(raw.roleLabel) : undefined,
+          loginMethod: (raw.loginMethod === 'google' ? 'google' : 'phone_pin') as LoginMethodType,
+          isOnline: Boolean(raw.isOnline),
+          lastSeenMs,
+          updatedAt: raw.updatedAt ? String(raw.updatedAt) : undefined,
+        };
+      });
+
+      list.sort((a, b) => {
+        if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
+        return b.lastSeenMs - a.lastSeenMs;
+      });
+
+      onData(list);
+    },
+    (err) => {
+      logSnapshotError(err, OperationType.LIST, USER_PRESENCE_COLLECTION);
+      if (onError) onError(err);
+    }
+  );
+}

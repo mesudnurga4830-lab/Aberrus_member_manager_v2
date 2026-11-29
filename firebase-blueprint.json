@@ -202,6 +202,25 @@
         "updatedAt": { "type": "string", "description": "ISO timestamp of last update", "maxLength": 64 }
       },
       "required": ["id", "memberName", "role", "permissions", "status", "grantedByEmail", "grantedAt"]
+    },
+    "UserPresence": {
+      "title": "UserPresence",
+      "description": "Real-time user online status, login method, and last seen tracking",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user", "maxLength": 128 },
+        "memberId": { "type": "string", "description": "Optional association Member ID", "maxLength": 128 },
+        "fullName": { "type": "string", "description": "Display full name of the user", "maxLength": 120 },
+        "phone": { "type": "string", "description": "Normalized phone number if applicable", "maxLength": 40 },
+        "email": { "type": "string", "description": "Google email address if applicable", "maxLength": 160 },
+        "role": { "type": "string", "description": "Effective application role", "enum": ["super_admin", "co_admin", "finance_officer", "secretary", "family_head", "member"] },
+        "roleLabel": { "type": "string", "description": "Human-readable Amharic role label", "maxLength": 80 },
+        "loginMethod": { "type": "string", "description": "Authentication method used", "enum": ["phone_pin", "google"] },
+        "isOnline": { "type": "boolean", "description": "Whether the user currently has an active online session" },
+        "lastSeen": { "type": "string", "format": "date-time", "description": "Server timestamp of the latest activity heartbeat" },
+        "updatedAt": { "type": "string", "description": "Client ISO timestamp fallback", "maxLength": 64 }
+      },
+      "required": ["userId", "fullName", "role", "loginMethod", "isOnline", "lastSeen"]
     }
   },
   "firestore": {
@@ -243,6 +262,10 @@
     "/roleAssignments/{assignmentId}": {
       "schema": "RoleAssignment",
       "description": "Member and staff role assignments and revocable permission sets"
+    },
+    "/user_presence/{userId}": {
+      "schema": "UserPresence",
+      "description": "Real-time user online presence and last seen heartbeats"
     }
   }
 }

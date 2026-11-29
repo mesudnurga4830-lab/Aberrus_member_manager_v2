@@ -271,3 +271,18 @@ export interface RoleAssignment {
   updatedAt?: string;
 }
 
+export type LoginMethodType = 'phone_pin' | 'google';
+
+export interface UserPresenceRecord {
+  userId: string;
+  memberId?: string;
+  fullName: string;
+  phone?: string;
+  email?: string;
+  role: AppRoleType;
+  roleLabel?: string;
+  loginMethod: LoginMethodType;
+  isOnline: boolean;
+  lastSeenMs: number;
+  updatedAt?: string;
+}

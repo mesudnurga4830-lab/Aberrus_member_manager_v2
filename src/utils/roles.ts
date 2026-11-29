@@ -254,6 +254,7 @@ export function getAllowedTabsForAccess(
       'corrections',
       'automations',
       'roles',
+      'online_users',
     ];
   }
 

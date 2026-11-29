@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { Member, Family, Contribution, SettingsRates, PermissionKey } from '../types';
+import { Member, Family, Contribution, SettingsRates, PermissionKey, UserPresenceRecord } from '../types';
 import { hasAppPermission } from '../utils/roles';
 import {
   getCurrentEthiopianDate,
@@ -22,6 +22,7 @@ import {
   getContributionPaidAmount,
 } from '../utils/storage';
 import { DashboardComplaintsPanel } from './DashboardComplaintsPanel';
+import { OnlineUsersMonitor, isPresenceUserOnline } from './OnlineUsersMonitor';
 import {
   Wallet,
   Users,
@@ -50,6 +51,7 @@ import {
   Clock,
   Check,
   Eye,
+  Activity,
 } from 'lucide-react';
 
 interface DashboardOverviewProps {
@@ -73,6 +75,9 @@ interface DashboardOverviewProps {
   onOpenChangePin?: () => void;
   onNavigateToMember?: (memberId: string) => void;
   onNavigateToFamily?: (familyId: string) => void;
+  presenceUsers?: UserPresenceRecord[];
+  isPresenceLoading?: boolean;
+  presenceError?: string | null;
 }
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
@@ -96,6 +101,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   onOpenChangePin,
   onNavigateToMember,
   onNavigateToFamily,
+  presenceUsers = [],
+  isPresenceLoading = false,
+  presenceError = null,
 }) => {
   const can = (k: PermissionKey) =>
     !permissions ? true : hasAppPermission(permissions, k, isMasterAdmin);
@@ -438,6 +446,20 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               >
                 <ShieldCheck className="w-4 h-4" />
                 <span>የሚና አስተዳደር (Roles)</span>
+              </button>
+            )}
+            {isMasterAdmin && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('online_users')}
+                className="px-4 py-2.5 rounded-lg bg-[#1DAB61] hover:bg-[#189854] text-[#042116] font-extrabold text-xs transition-all shadow-sm cursor-pointer flex items-center gap-1.5"
+                title="መስመር ላይ ያሉ ተጠቃሚዎችን በቀጥታ ተከታተል"
+              >
+                <Activity className="w-4 h-4" />
+                <span>ተጠቃሚዎች ክትትል</span>
+                <span className="px-1.5 py-0.2 rounded-full bg-[#155544] text-white font-mono text-[11px] tabular-nums">
+                  {presenceUsers.filter((u) => isPresenceUserOnline(u, Date.now())).length}
+                </span>
               </button>
             )}
             {canRecordPayments && (
@@ -1288,6 +1310,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Super Admin Exclusive Online Users Monitor Section */}
+      {isMasterAdmin && (
+        <OnlineUsersMonitor
+          users={presenceUsers}
+          isLoading={isPresenceLoading}
+          error={presenceError}
+          compact={true}
+          onOpenFullTab={() => onNavigateTab('online_users')}
+        />
+      )}
 
       {/* Member Complaints Viewer & Reply Section */}
       {canManageComplaints && (
