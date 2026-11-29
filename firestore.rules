@@ -55,7 +55,7 @@ service cloud.firestore {
         && data.permissions is list && data.permissions.size() <= 20
         && data.permissions.hasOnly([
           'view_dashboard', 'record_payments', 'manage_members', 'view_payment_lists',
-          'manage_complaints', 'manage_family_heads', 'manage_settings', 'manage_roles'
+          'send_reminders', 'manage_complaints', 'manage_family_heads', 'manage_settings', 'manage_roles'
         ])
         && data.grantedByEmail is string && data.grantedByEmail.size() >= 3 && data.grantedByEmail.size() <= 160
         && data.grantedAt is string && data.grantedAt.size() >= 10 && data.grantedAt.size() <= 64

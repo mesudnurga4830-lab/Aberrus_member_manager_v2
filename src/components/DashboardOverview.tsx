@@ -52,6 +52,7 @@ import {
   Check,
   Eye,
   Activity,
+  BellRing,
 } from 'lucide-react';
 
 interface DashboardOverviewProps {
@@ -61,6 +62,7 @@ interface DashboardOverviewProps {
   settings: SettingsRates;
   permissions?: PermissionKey[];
   isMasterAdmin?: boolean;
+  canSendReminders?: boolean;
   onApproveContribution?: (c: Contribution) => void | Promise<void>;
   onRejectContribution?: (c: Contribution) => void | Promise<void>;
   onOpenRecordPayment: () => void;
@@ -87,6 +89,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   settings,
   permissions,
   isMasterAdmin = false,
+  canSendReminders = false,
   onApproveContribution,
   onRejectContribution,
   onOpenRecordPayment,
@@ -885,6 +888,16 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+            {canSendReminders && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('reminders')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#517DA2] hover:bg-[#155544] text-white font-bold text-xs transition-colors shadow-2xs cursor-pointer"
+              >
+                <BellRing className="w-3.5 h-3.5 text-[#FFD700]" />
+                <span>በቴሌግራም ማሳሰቢያ ላክ</span>
+              </button>
+            )}
             <button
               onClick={() =>
                 onNavigatePaymentLists ? onNavigatePaymentLists('ወርሃዊ') : onNavigateTab('unpaid')

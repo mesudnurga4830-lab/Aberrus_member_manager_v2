@@ -182,6 +182,12 @@ export interface SettingsRates {
     reminderTime: string; // 09:00 AM
     enableTelegramAutoReminders: boolean;
     adminTelegramAlerts: boolean;
+    reminderMessageTemplate?: string;
+    lastReminderSentMonth?: number;
+    lastReminderSentYear?: number;
+    lastReminderSentAt?: string;
+    lastReminderSentCount?: number;
+    lastReminderSentBy?: string;
   };
   paymentStartDate?: string;
   generationPaymentNote?: string;
@@ -196,7 +202,7 @@ export interface EthiopianMonthInfo {
 
 export interface NotificationLog {
   id: string;
-  type: 'payment_summary_email' | 'payment_claim_alert' | 'general_notice';
+  type: 'payment_summary_email' | 'payment_claim_alert' | 'general_notice' | 'payment_reminder';
   recipient: string;
   memberId: string;
   memberName: string;
@@ -245,6 +251,7 @@ export type PermissionKey =
   | 'record_payments'
   | 'manage_members'
   | 'view_payment_lists'
+  | 'send_reminders'
   | 'manage_complaints'
   | 'manage_family_heads'
   | 'manage_settings'

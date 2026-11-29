@@ -221,6 +221,27 @@
         "updatedAt": { "type": "string", "description": "Client ISO timestamp fallback", "maxLength": 64 }
       },
       "required": ["userId", "fullName", "role", "loginMethod", "isOnline", "lastSeen"]
+    },
+    "NotificationLog": {
+      "title": "NotificationLog",
+      "description": "Automated email, payment alert, and Secretary Telegram payment reminder dispatch logs",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "type": "string", "enum": ["payment_summary_email", "payment_claim_alert", "general_notice", "payment_reminder"] },
+        "recipient": { "type": "string" },
+        "memberId": { "type": "string" },
+        "memberName": { "type": "string" },
+        "subject": { "type": "string" },
+        "amount": { "type": "number" },
+        "transactionRef": { "type": "string" },
+        "status": { "type": "string", "enum": ["sent", "pending", "failed"] },
+        "provider": { "type": "string" },
+        "sentAt": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "details": { "type": "object" }
+      },
+      "required": ["id", "type", "recipient", "memberId", "memberName", "subject", "status", "sentAt"]
     }
   },
   "firestore": {
@@ -266,6 +287,10 @@
     "/user_presence/{userId}": {
       "schema": "UserPresence",
       "description": "Real-time user online presence and last seen heartbeats"
+    },
+    "/notificationLogs/{logId}": {
+      "schema": "NotificationLog",
+      "description": "Automated email, claim alert, and Telegram payment reminder dispatch logs"
     }
   }
 }

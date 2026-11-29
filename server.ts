@@ -23,6 +23,12 @@ import {
   orderBy,
   limit,
 } from 'firebase/firestore';
+import {
+  initializeApp as initializeAdminApp,
+  getApps as getAdminApps,
+  getApp as getAdminApp,
+} from 'firebase-admin/app';
+import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import { generateLoginToken } from './src/utils/token.ts';
 import { initialFamilies, initialMembers, initialSettings, initialContributions } from './src/data/initialData.ts';
 
@@ -63,12 +69,23 @@ const currentStore = {
 
 // Initialize Firebase client SDK for server-side Firestore operations
 let db: any = null;
+let firebaseProjectId = '';
+let firestoreDatabaseId = '(default)';
+let adminAuth: any = null;
 try {
   const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
   if (fs.existsSync(configPath)) {
     const firebaseConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    firebaseProjectId = String(firebaseConfig.projectId || '').trim();
+    firestoreDatabaseId = String(firebaseConfig.firestoreDatabaseId || '(default)').trim() || '(default)';
     const firebaseApp = initializeApp(firebaseConfig);
     db = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+    if (firebaseProjectId && firebaseProjectId !== 'remixed-project-id') {
+      const adminApp = getAdminApps().length
+        ? getAdminApp()
+        : initializeAdminApp({ projectId: firebaseProjectId });
+      adminAuth = getAdminAuth(adminApp);
+    }
     console.log('[Firestore] Initialized successfully with database:', firebaseConfig.firestoreDatabaseId);
   } else {
     console.warn('[Firestore] firebase-applet-config.json not found.');
@@ -3537,6 +3554,857 @@ app.get('/api/notifications/logs', async (req: Request, res: Response) => {
 });
 
 // ==========================================
+// AUTOMATED SECRETARY PAYMENT REMINDER SYSTEM
+// ==========================================
+
+function escapeTelegramHtml(input: unknown): string {
+  return String(input ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function normalizePhoneTail9Server(raw?: unknown): string {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  return digits.length >= 9 ? digits.slice(-9) : digits;
+}
+
+function normalizeEthPhoneServer(raw?: unknown): string {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('251') && digits.length >= 12) return `+${digits}`;
+  if (digits.startsWith('0') && digits.length === 10) return `+251${digits.slice(1)}`;
+  if (digits.length === 9 && digits.startsWith('9')) return `+251${digits}`;
+  return `+${digits}`;
+}
+
+function getActiveEthiopianDateServer(): { year: number; month: number; day: number; formatted: string } {
+  return {
+    year: 2018,
+    month: 11,
+    day: 1,
+    formatted: 'ሀምሌ 01፣ 2018 ዓ.ም',
+  };
+}
+
+function getAddisHourMinute(): { hour: number; minute: number } {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Addis_Ababa',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date());
+    const hour = parseInt(parts.find((p) => p.type === 'hour')?.value || '9', 10);
+    const minute = parseInt(parts.find((p) => p.type === 'minute')?.value || '0', 10);
+    return { hour: isNaN(hour) ? 9 : hour, minute: isNaN(minute) ? 0 : minute };
+  } catch {
+    return { hour: 9, minute: 0 };
+  }
+}
+
+function decodeFirestoreRestValue(val: any): any {
+  if (!val || typeof val !== 'object') return undefined;
+  if ('stringValue' in val) return val.stringValue;
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('nullValue' in val) return null;
+  if ('arrayValue' in val) {
+    return Array.isArray(val.arrayValue?.values)
+      ? val.arrayValue.values.map(decodeFirestoreRestValue)
+      : [];
+  }
+  if ('mapValue' in val) {
+    const out: Record<string, any> = {};
+    const fields = val.mapValue?.fields || {};
+    for (const [k, v] of Object.entries(fields)) {
+      out[k] = decodeFirestoreRestValue(v);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+async function fetchCallerRoleAssignmentsWithToken(
+  idToken: string,
+  uid: string,
+  email: string,
+  emailVerified: boolean
+): Promise<any[]> {
+  if (!firebaseProjectId) return [];
+  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:runQuery`;
+  const queries: Array<{ field: string; value: string }> = [];
+  if (uid) queries.push({ field: 'authUid', value: uid });
+  if (email) {
+    queries.push({ field: 'authEmail', value: email });
+    if (emailVerified) queries.push({ field: 'email', value: email });
+  }
+
+  const found = new Map<string, any>();
+  await Promise.all(
+    queries.map(async (qSpec) => {
+      try {
+        const resp = await fetch(baseUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'roleAssignments' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: qSpec.field },
+                  op: 'EQUAL',
+                  value: { stringValue: qSpec.value },
+                },
+              },
+              limit: 10,
+            },
+          }),
+        });
+        if (!resp.ok) return;
+        const rows = await resp.json();
+        if (!Array.isArray(rows)) return;
+        for (const row of rows) {
+          const docObj = row?.document;
+          if (!docObj?.fields) continue;
+          const docId = String(docObj.name || '').split('/').pop() || '';
+          const parsed: Record<string, any> = { id: docId };
+          for (const [k, v] of Object.entries(docObj.fields)) {
+            parsed[k] = decodeFirestoreRestValue(v);
+          }
+          if (docId) found.set(docId, parsed);
+        }
+      } catch {
+        // Ignore single-query lookup errors
+      }
+    })
+  );
+  return Array.from(found.values());
+}
+
+async function verifyReminderAuthorizedCaller(req: Request): Promise<{
+  authorized: boolean;
+  status: number;
+  error?: string;
+  uid?: string;
+  email?: string;
+  role?: string;
+  name?: string;
+}> {
+  const authHeader = String(req.headers.authorization || '').trim();
+  if (!authHeader.startsWith('Bearer ')) {
+    return {
+      authorized: false,
+      status: 401,
+      error: 'Authentication required. Please sign in again.',
+    };
+  }
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken) {
+    return { authorized: false, status: 401, error: 'Missing authentication token.' };
+  }
+  if (!adminAuth) {
+    return { authorized: false, status: 503, error: 'Server authentication verifier unavailable.' };
+  }
+
+  let decoded: any;
+  try {
+    decoded = await adminAuth.verifyIdToken(idToken);
+  } catch (err: any) {
+    return {
+      authorized: false,
+      status: 401,
+      error: 'Invalid or expired session token. Please refresh and sign in again.',
+    };
+  }
+
+  const uid = String(decoded?.uid || '').trim();
+  const email = String(decoded?.email || '').trim().toLowerCase();
+  const emailVerified = decoded?.email_verified === true;
+
+  if (emailVerified && email === 'mesudnurga4830@gmail.com') {
+    return {
+      authorized: true,
+      status: 200,
+      uid,
+      email,
+      role: 'super_admin',
+      name: String(decoded?.name || 'Mesud Nurga (Master Admin)'),
+    };
+  }
+
+  // Check active roleAssignments owned by this authenticated user
+  const myAssignments = await fetchCallerRoleAssignmentsWithToken(idToken, uid, email, emailVerified);
+  const matchingRole = myAssignments.find((a) => {
+    if (!a || a.status !== 'active') return false;
+    const roleName = String(a.role || '').trim();
+    const perms = Array.isArray(a.permissions) ? a.permissions : [];
+    return (
+      roleName === 'super_admin' ||
+      roleName === 'co_admin' ||
+      roleName === 'secretary' ||
+      perms.includes('send_reminders')
+    );
+  });
+
+  if (matchingRole) {
+    return {
+      authorized: true,
+      status: 200,
+      uid,
+      email,
+      role: String(matchingRole.role || 'secretary'),
+      name: String(matchingRole.memberName || decoded?.name || email || 'Secretary'),
+    };
+  }
+
+  // Secondary check: verify if caller matches appointed Secretary in settings/rates
+  if (db) {
+    try {
+      const settingsSnap = await getDoc(doc(db, 'settings', 'rates'));
+      const sec = settingsSnap.exists() ? settingsSnap.data()?.leadership?.secretary : null;
+      const secPhoneTail = normalizePhoneTail9Server(sec?.phoneNumber || sec?.phone);
+      const secMemberId = String(sec?.memberId || '').trim();
+
+      let callerPhoneTail = '';
+      if (email.endsWith('@abarrus.local')) {
+        callerPhoneTail = normalizePhoneTail9Server(email.replace(/@abarrus\.local$/i, ''));
+      }
+
+      if (secPhoneTail && callerPhoneTail && secPhoneTail === callerPhoneTail) {
+        return {
+          authorized: true,
+          status: 200,
+          uid,
+          email,
+          role: 'secretary',
+          name: String(sec?.fullName || sec?.name || 'Secretary'),
+        };
+      }
+
+      if (secMemberId && uid) {
+        const memSnap = await getDoc(doc(db, 'members', secMemberId));
+        if (memSnap.exists() && String(memSnap.data()?.authUid || '') === uid) {
+          return {
+            authorized: true,
+            status: 200,
+            uid,
+            email,
+            role: 'secretary',
+            name: String(memSnap.data()?.fullName || sec?.fullName || 'Secretary'),
+          };
+        }
+      }
+    } catch {
+      // Ignore fallback check error
+    }
+  }
+
+  return {
+    authorized: false,
+    status: 403,
+    error: 'Only the Secretary or authorized Administrators can send payment reminders.',
+  };
+}
+
+async function loadUnpaidMonthlyData(params: {
+  month: number;
+  year: number;
+  skipPendingClaims?: boolean;
+}) {
+  const { month, year, skipPendingClaims = false } = params;
+  const adminPrivateChat = resolveAdminPrivateChatId();
+  const groupChat = resolveTelegramGroupChatId();
+
+  let membersList: any[] = [];
+  let contribsList: any[] = [];
+  let settingsDoc: any = currentStore?.settings || { ...initialSettings };
+  let telegramUsersList: any[] = [];
+
+  if (db) {
+    const [mSnap, cSnap, sSnap, tSnap] = await Promise.all([
+      getDocs(collection(db, 'members')),
+      getDocs(collection(db, 'contributions')),
+      getDoc(doc(db, 'settings', 'rates')),
+      getDocs(collection(db, 'telegramUsers')),
+    ]);
+    membersList = mSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    contribsList = cSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (sSnap.exists()) {
+      settingsDoc = { ...initialSettings, ...sSnap.data() };
+    }
+    telegramUsersList = tSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  } else {
+    membersList = currentStore.members || [];
+    contribsList = currentStore.contributions || [];
+  }
+
+  const isValidPersonalChat = (cand: unknown): string => {
+    const clean = sanitizeChatId(cand as any);
+    if (!clean) return '';
+    if (isGroupChatId(clean)) return '';
+    if (groupChat && clean === groupChat) return '';
+    if (adminPrivateChat && clean === adminPrivateChat) return '';
+    if (ADMIN_TELEGRAM_CHAT_ID && clean === ADMIN_TELEGRAM_CHAT_ID) return '';
+    // Telegram personal chat IDs must be numeric (bot API cannot DM @username directly)
+    if (!/^\d+$/.test(clean)) return '';
+    return clean;
+  };
+
+  const tgByMemberId = new Map<string, string>();
+  for (const tgUser of telegramUsersList) {
+    const mId = String(tgUser?.memberId || '').trim();
+    if (!mId) continue;
+    const valid =
+      isValidPersonalChat(tgUser?.telegramChatId) ||
+      isValidPersonalChat(tgUser?.chatId) ||
+      isValidPersonalChat(tgUser?.telegramId) ||
+      isValidPersonalChat(tgUser?.id);
+    if (valid && !tgByMemberId.has(mId)) {
+      tgByMemberId.set(mId, valid);
+    }
+  }
+
+  const isMonthlyType = (type: unknown): boolean => {
+    const t = String(type || '').trim().toLowerCase();
+    return !type || t === 'ወርሃዊ' || t === 'monthly' || t.includes('month');
+  };
+
+  const isPendingContrib = (status: unknown): boolean => {
+    const st = String(status || '').trim().toLowerCase();
+    return st === 'pending' || st === 'በመጠባበቅ ላይ' || st.includes('pending') || st.includes('በመጠባበቅ');
+  };
+
+  const paidOrPartialByMember = new Set<string>();
+  const pendingByMember = new Set<string>();
+
+  for (const c of contribsList) {
+    if (!isMonthlyType(c?.type)) continue;
+    if (getContribMonth(c) !== month || getContribYear(c) !== year) continue;
+    const mId = String(c?.memberId || '').trim();
+    if (!mId) continue;
+    if (isContribPaidOrPartial(c?.status)) {
+      paidOrPartialByMember.add(mId);
+    } else if (isPendingContrib(c?.status)) {
+      pendingByMember.add(mId);
+    }
+  }
+
+  const monthlyRates: Record<number, number> = {
+    3: 100,
+    4: 75,
+    5: 50,
+    6: 25,
+    ...(settingsDoc?.monthlyRate || {}),
+  };
+  const spouseRate = Number(settingsDoc?.spouseMonthlyRate || 100);
+
+  const unpaidMembers: any[] = [];
+  let totalEligible = 0;
+
+  for (const m of membersList) {
+    if (!m || m.isMinor) continue;
+    totalEligible += 1;
+    const mId = String(m.id || '').trim();
+    if (!mId || paidOrPartialByMember.has(mId)) continue;
+
+    const hasPendingClaim = pendingByMember.has(mId);
+    if (skipPendingClaims && hasPendingClaim) continue;
+
+    const expectedAmount = m.isSpouse
+      ? spouseRate
+      : Number(monthlyRates[Number(m.generation) || 4] ?? 50);
+
+    const resolvedChatId =
+      isValidPersonalChat(m.telegramChatId) ||
+      isValidPersonalChat(m.telegramId) ||
+      tgByMemberId.get(mId) ||
+      '';
+
+    const normalizedPhone = normalizeEthPhoneServer(m.phone || m.phoneNumber);
+    const cleanTgHandle = String(m.telegram || '').trim().replace(/^@/, '');
+    const loginToken = m.loginToken || generateLoginToken();
+    const personalUrl = `${APP_URL}/login?token=${encodeURIComponent(loginToken)}`;
+
+    unpaidMembers.push({
+      memberId: mId,
+      fullName: String(m.fullName || 'አባል'),
+      familyId: String(m.familyId || ''),
+      familyName: String(m.familyName || ''),
+      generation: Number(m.generation || 4),
+      isSpouse: Boolean(m.isSpouse),
+      phone: normalizedPhone,
+      rawPhone: String(m.phone || m.phoneNumber || ''),
+      telegramUsername: cleanTgHandle ? `@${cleanTgHandle}` : '',
+      telegramChatId: resolvedChatId,
+      botLinked: Boolean(resolvedChatId),
+      hasTelegramContact: Boolean(resolvedChatId || cleanTgHandle || normalizedPhone),
+      hasPendingClaim,
+      expectedAmount,
+      loginToken,
+      personalUrl,
+    });
+  }
+
+  unpaidMembers.sort((a, b) => a.fullName.localeCompare(b.fullName));
+
+  return {
+    month,
+    monthName: SERVER_MONTH_NAMES[month] || `ወር ${month}`,
+    year,
+    totalEligible,
+    unpaidMembers,
+    settingsDoc,
+  };
+}
+
+function buildPaymentReminderTelegramHtml(params: {
+  member: any;
+  monthName: string;
+  year: number;
+  settingsDoc: any;
+  customMessage?: string;
+}): string {
+  const { member, monthName, year, settingsDoc, customMessage } = params;
+  const cbeAccount = escapeTelegramHtml(settingsDoc?.associationInfo?.cbeAccount || '1000778285146');
+  const cbeName = escapeTelegramHtml(settingsDoc?.associationInfo?.cbeAccountName || 'Aida, Ibrahim and zebiba');
+  const safeName = escapeTelegramHtml(member.fullName);
+  const safeId = escapeTelegramHtml(member.memberId);
+  const safeMonth = escapeTelegramHtml(monthName);
+  const amountStr = Number(member.expectedAmount || 0).toLocaleString();
+
+  const cleanCustom = typeof customMessage === 'string' ? customMessage.trim().slice(0, 2000) : '';
+  if (cleanCustom) {
+    const escapedTemplate = escapeTelegramHtml(cleanCustom)
+      .replace(/\{name\}/gi, safeName)
+      .replace(/\{memberId\}/gi, safeId)
+      .replace(/\{month\}/gi, safeMonth)
+      .replace(/\{year\}/gi, String(year))
+      .replace(/\{amount\}/gi, `${amountStr} ብር`)
+      .replace(/\{cbeAccount\}/gi, cbeAccount)
+      .replace(/\{cbeAccountName\}/gi, cbeName);
+
+    return `🔔 <b>የወርሃዊ መዋጮ ክፍያ ማሳሰቢያ (Payment Reminder)</b>
+━━━━━━━━━━━━━━━━━━━━
+${escapedTemplate}
+
+👤 <b>አባል፦</b> ${safeName} (<code>${safeId}</code>)
+📅 <b>የክፍያ ወር፦</b> ${safeMonth} ${year} ዓ.ም
+💵 <b>ወርሃዊ መዋጮ፦</b> <b>${amountStr} ብር</b>
+🏦 <b>የCBE ባንክ ሂሳብ፦</b> <code>${cbeAccount}</code> (${cbeName})
+
+🔑 <b>የግል መግቢያ ሊንክ፦</b>
+<a href="${member.personalUrl}">${escapeTelegramHtml(member.personalUrl)}</a>`;
+  }
+
+  return `🔔 <b>የወርሃዊ መዋጮ ክፍያ ማሳሰቢያ (Monthly Payment Reminder)</b>
+━━━━━━━━━━━━━━━━━━━━
+ውድ <b>${safeName}</b> (<code>${safeId}</code>)፤
+
+የ<b>${safeMonth} ${year} ዓ.ም</b> ወርሃዊ መዋጮ ክፍያዎ እስካሁን ድረስ <b>ያልተከፈለ (Unpaid)</b> ሆኖ ስለተመዘገበ፣ እባክዎ ክፍያዎን በወቅቱ እንዲፈጽሙ በትህትና እናሳስባለን።
+
+💳 <b>የክፍያ ዝርዝር፦</b>
+• <b>የክፍያ ወር፦</b> ${safeMonth} ${year} ዓ.ም
+• <b>ወርሃዊ መዋጮ መጠን፦</b> <b>${amountStr} ብር</b>
+• <b>ቤተሰብ፦</b> ${escapeTelegramHtml(member.familyName || 'የአበሩስ ቤተሰብ')}
+
+🏦 <b>ይፋዊ የባንክ ሂሳብ (CBE)፦</b>
+• <b>ሂሳብ ቁጥር፦</b> <code>${cbeAccount}</code>
+• <b>ስም፦</b> ${cbeName}
+
+📸 <i>ክፍያውን ከፈጸሙ በኋላ ደረሰኙን በአባል ገጽ (Member Portal) ወይም በዚሁ ቦት በመላክ ማስመዝገብ ይችላሉ።</i>
+
+🔑 <b>ወደ የግል ገጽዎ ለመግባት፦</b>
+<a href="${member.personalUrl}">${escapeTelegramHtml(member.personalUrl)}</a>`;
+}
+
+function buildPlainShareReminderText(params: {
+  member: any;
+  monthName: string;
+  year: number;
+  settingsDoc: any;
+  customMessage?: string;
+}): string {
+  const { member, monthName, year, settingsDoc, customMessage } = params;
+  const cbeAccount = settingsDoc?.associationInfo?.cbeAccount || '1000778285146';
+  const cbeName = settingsDoc?.associationInfo?.cbeAccountName || 'Aida, Ibrahim and zebiba';
+  const amountStr = Number(member.expectedAmount || 0).toLocaleString();
+  if (customMessage && customMessage.trim()) {
+    return `${customMessage.trim()}\n\nአባል: ${member.fullName} (${member.memberId})\nወር: ${monthName} ${year} ዓ.ም\nመጠን: ${amountStr} ብር\nCBE: ${cbeAccount} (${cbeName})\nሊንክ: ${member.personalUrl}`;
+  }
+  return `ውድ ${member.fullName} (${member.memberId})፤ የ${monthName} ${year} ዓ.ም ወርሃዊ መዋጮ (${amountStr} ብር) እስካሁን ስላልተከፈለ እባክዎ በCBE ሂሳብ ${cbeAccount} (${cbeName}) በመክፈል በግል ገጽዎ ያስመዝግቡ።\n${member.personalUrl}`;
+}
+
+async function dispatchUnpaidReminders(params: {
+  month: number;
+  year: number;
+  memberIds?: string[];
+  customMessage?: string;
+  skipPendingClaims?: boolean;
+  triggeredBy: string;
+  triggerSource: 'manual' | 'auto_schedule';
+}) {
+  const {
+    month,
+    year,
+    memberIds,
+    customMessage,
+    skipPendingClaims = false,
+    triggeredBy,
+    triggerSource,
+  } = params;
+
+  const data = await loadUnpaidMonthlyData({ month, year, skipPendingClaims });
+  const targetSet =
+    Array.isArray(memberIds) && memberIds.length > 0
+      ? new Set(memberIds.map((id) => String(id).trim()))
+      : null;
+
+  const targets = targetSet
+    ? data.unpaidMembers.filter((m) => targetSet.has(m.memberId))
+    : data.unpaidMembers;
+
+  let sentCount = 0;
+  let failedCount = 0;
+  let unlinkedCount = 0;
+  const results: any[] = [];
+  const nowIso = new Date().toISOString();
+
+  for (const member of targets) {
+    const plainShareText = buildPlainShareReminderText({
+      member,
+      monthName: data.monthName,
+      year: data.year,
+      settingsDoc: data.settingsDoc,
+      customMessage,
+    });
+    const cleanHandle = String(member.telegramUsername || '').replace(/^@/, '');
+    const directTelegramUrl = member.phone
+      ? `https://t.me/${member.phone}?text=${encodeURIComponent(plainShareText)}`
+      : cleanHandle
+      ? `https://t.me/${cleanHandle}?text=${encodeURIComponent(plainShareText)}`
+      : `https://t.me/share/url?url=${encodeURIComponent(member.personalUrl)}&text=${encodeURIComponent(plainShareText)}`;
+
+    if (!member.botLinked || !member.telegramChatId) {
+      unlinkedCount += 1;
+      results.push({
+        memberId: member.memberId,
+        fullName: member.fullName,
+        status: 'no_bot_link',
+        directTelegramUrl,
+        phone: member.phone,
+        telegramUsername: member.telegramUsername,
+      });
+      continue;
+    }
+
+    if (!isTelegramBotActive) {
+      failedCount += 1;
+      results.push({
+        memberId: member.memberId,
+        fullName: member.fullName,
+        status: 'bot_inactive',
+        directTelegramUrl,
+      });
+      continue;
+    }
+
+    const htmlMsg = buildPaymentReminderTelegramHtml({
+      member,
+      monthName: data.monthName,
+      year: data.year,
+      settingsDoc: data.settingsDoc,
+      customMessage,
+    });
+
+    const keyboard = {
+      inline_keyboard: [
+        [{ text: '🌐 ወደ የግል አካውንቴ ግባ', url: member.personalUrl }],
+        [{ text: '💳 የባንክ መረጃ (CBE)', callback_data: 'cmd_payment_info' }],
+      ],
+    };
+
+    const tgRes = await sendTelegramMessage(member.telegramChatId, htmlMsg, keyboard);
+    const ok = Boolean(tgRes?.ok);
+
+    if (ok) {
+      sentCount += 1;
+    } else {
+      failedCount += 1;
+    }
+
+    const logId = `REM-${Date.now()}-${member.memberId}`;
+    const logDoc = {
+      id: logId,
+      type: 'payment_reminder',
+      recipient: `Telegram (${member.telegramChatId})`,
+      memberId: member.memberId,
+      memberName: member.fullName,
+      subject: `የ${data.monthName} ${data.year} ዓ.ም ወርሃዊ መዋጮ ማሳሰቢያ (${member.expectedAmount} ብር)`,
+      amount: Number(member.expectedAmount || 0),
+      status: ok ? 'sent' : 'failed',
+      provider: 'telegram-bot-reminder',
+      sentAt: nowIso,
+      createdAt: nowIso,
+      details: {
+        month: data.month,
+        monthName: data.monthName,
+        year: data.year,
+        triggeredBy,
+        triggerSource,
+        telegramChatId: member.telegramChatId,
+        telegramError: ok ? undefined : tgRes?.description || 'Delivery failed',
+      },
+    };
+
+    if (db) {
+      await safeFirestoreSetDoc(doc(db, 'notificationLogs', logId), sanitizeForFirestore(logDoc), {
+        merge: true,
+      });
+    }
+
+    results.push({
+      memberId: member.memberId,
+      fullName: member.fullName,
+      status: ok ? 'sent' : 'failed',
+      telegramChatId: member.telegramChatId,
+      error: ok ? undefined : tgRes?.description || 'Telegram API error',
+      directTelegramUrl,
+    });
+
+    // Brief yield to respect Telegram Bot API per-second limits
+    await new Promise((resolve) => setTimeout(resolve, 45));
+  }
+
+  // Persist last reminder run summary in settings/rates when reminders ran
+  if (db && (sentCount > 0 || triggerSource === 'auto_schedule')) {
+    await safeFirestoreSetDoc(
+      doc(db, 'settings', 'rates'),
+      {
+        automationSettings: {
+          ...(data.settingsDoc?.automationSettings || {}),
+          lastReminderSentMonth: data.month,
+          lastReminderSentYear: data.year,
+          lastReminderSentAt: nowIso,
+          lastReminderSentCount: sentCount,
+          lastReminderSentBy: triggeredBy,
+        },
+      },
+      { merge: true }
+    );
+  }
+
+  return {
+    success: true,
+    month: data.month,
+    monthName: data.monthName,
+    year: data.year,
+    botActive: isTelegramBotActive,
+    totalTargeted: targets.length,
+    sentCount,
+    failedCount,
+    unlinkedCount,
+    triggeredBy,
+    triggerSource,
+    sentAt: nowIso,
+    results,
+  };
+}
+
+// GET /api/reminders/unpaid-preview - Preview unpaid members for current/target Ethiopian month
+app.get('/api/reminders/unpaid-preview', async (req: Request, res: Response) => {
+  try {
+    const authCheck = await verifyReminderAuthorizedCaller(req);
+    if (!authCheck.authorized) {
+      return res.status(authCheck.status).json({ success: false, error: authCheck.error });
+    }
+
+    const activeEth = getActiveEthiopianDateServer();
+    const rawMonth = req.query.month ? parseInt(String(req.query.month), 10) : activeEth.month;
+    const rawYear = req.query.year ? parseInt(String(req.query.year), 10) : activeEth.year;
+    if (isNaN(rawMonth) || rawMonth < 1 || rawMonth > 13 || isNaN(rawYear) || rawYear < 2000 || rawYear > 2100) {
+      return res.status(400).json({ success: false, error: 'Invalid month or year parameter.' });
+    }
+
+    const skipPending = String(req.query.skipPending || '').toLowerCase() === 'true';
+    const data = await loadUnpaidMonthlyData({
+      month: rawMonth,
+      year: rawYear,
+      skipPendingClaims: skipPending,
+    });
+
+    const botLinkedCount = data.unpaidMembers.filter((m) => m.botLinked).length;
+    const manualContactCount = data.unpaidMembers.filter((m) => !m.botLinked && m.hasTelegramContact).length;
+    const pendingClaimCount = data.unpaidMembers.filter((m) => m.hasPendingClaim).length;
+
+    return res.status(200).json({
+      success: true,
+      month: data.month,
+      monthName: data.monthName,
+      year: data.year,
+      botActive: isTelegramBotActive,
+      totalEligible: data.totalEligible,
+      totalUnpaid: data.unpaidMembers.length,
+      botLinkedCount,
+      manualContactCount,
+      pendingClaimCount,
+      automationSettings: data.settingsDoc?.automationSettings || initialSettings.automationSettings,
+      unpaidMembers: data.unpaidMembers,
+    });
+  } catch (err: any) {
+    console.error('[Error in GET /api/reminders/unpaid-preview]:', err);
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to load unpaid preview' });
+  }
+});
+
+// POST /api/reminders/send-unpaid - Dispatch automated Telegram reminders to Unpaid members
+app.post('/api/reminders/send-unpaid', async (req: Request, res: Response) => {
+  try {
+    const authCheck = await verifyReminderAuthorizedCaller(req);
+    if (!authCheck.authorized) {
+      return res.status(authCheck.status).json({ success: false, error: authCheck.error });
+    }
+
+    const activeEth = getActiveEthiopianDateServer();
+    const body = req.body || {};
+    const month = body.month !== undefined ? parseInt(String(body.month), 10) : activeEth.month;
+    const year = body.year !== undefined ? parseInt(String(body.year), 10) : activeEth.year;
+
+    if (isNaN(month) || month < 1 || month > 13 || isNaN(year) || year < 2000 || year > 2100) {
+      return res.status(400).json({ success: false, error: 'Invalid Ethiopian month or year.' });
+    }
+
+    const memberIds = Array.isArray(body.memberIds)
+      ? body.memberIds.filter((x: unknown) => typeof x === 'string').slice(0, 500)
+      : undefined;
+    const customMessage =
+      typeof body.customMessage === 'string' ? body.customMessage.slice(0, 2000) : undefined;
+    const skipPendingClaims = Boolean(body.skipPendingClaims);
+
+    const summary = await dispatchUnpaidReminders({
+      month,
+      year,
+      memberIds,
+      customMessage,
+      skipPendingClaims,
+      triggeredBy: authCheck.name || authCheck.email || 'Secretary',
+      triggerSource: body.triggerSource === 'auto_schedule' ? 'auto_schedule' : 'manual',
+    });
+
+    return res.status(200).json(summary);
+  } catch (err: any) {
+    console.error('[Error in POST /api/reminders/send-unpaid]:', err);
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to dispatch reminders' });
+  }
+});
+
+// POST /api/reminders/run-scheduled - Trigger or evaluate automated monthly schedule
+app.post('/api/reminders/run-scheduled', async (req: Request, res: Response) => {
+  try {
+    const authCheck = await verifyReminderAuthorizedCaller(req);
+    if (!authCheck.authorized) {
+      return res.status(authCheck.status).json({ success: false, error: authCheck.error });
+    }
+
+    const force = Boolean(req.body?.force);
+    const activeEth = getActiveEthiopianDateServer();
+    const preview = await loadUnpaidMonthlyData({
+      month: activeEth.month,
+      year: activeEth.year,
+      skipPendingClaims: true,
+    });
+    const autoCfg = preview.settingsDoc?.automationSettings || initialSettings.automationSettings;
+
+    if (!autoCfg.enableTelegramAutoReminders && !force) {
+      return res.status(200).json({
+        success: true,
+        skipped: true,
+        reason: 'auto_reminders_disabled',
+        message: 'አውቶማቲክ ወርሃዊ ማሳሰቢያ በቅንብሮች ውስጥ አልበራም።',
+      });
+    }
+
+    const alreadySentThisMonth =
+      Number(autoCfg.lastReminderSentMonth) === activeEth.month &&
+      Number(autoCfg.lastReminderSentYear) === activeEth.year;
+
+    if (alreadySentThisMonth && !force) {
+      return res.status(200).json({
+        success: true,
+        skipped: true,
+        reason: 'already_sent_this_month',
+        message: `ለ${preview.monthName} ${activeEth.year} ዓ.ም አውቶማቲክ ማሳሰቢያ አስቀድሞ ተልኳል።`,
+      });
+    }
+
+    const summary = await dispatchUnpaidReminders({
+      month: activeEth.month,
+      year: activeEth.year,
+      customMessage: autoCfg.reminderMessageTemplate,
+      skipPendingClaims: true,
+      triggeredBy: authCheck.name || authCheck.email || 'Secretary (Auto Schedule)',
+      triggerSource: 'auto_schedule',
+    });
+
+    return res.status(200).json(summary);
+  } catch (err: any) {
+    console.error('[Error in POST /api/reminders/run-scheduled]:', err);
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to run scheduled reminders' });
+  }
+});
+
+let reminderSchedulerStarted = false;
+function startAutomatedReminderScheduler() {
+  if (reminderSchedulerStarted) return;
+  reminderSchedulerStarted = true;
+
+  const checkAndRun = async () => {
+    if (!db || !isTelegramBotActive) return;
+    try {
+      const sSnap = await getDoc(doc(db, 'settings', 'rates'));
+      if (!sSnap.exists()) return;
+      const autoCfg = sSnap.data()?.automationSettings;
+      if (!autoCfg?.enableTelegramAutoReminders) return;
+
+      const activeEth = getActiveEthiopianDateServer();
+      const alreadySent =
+        Number(autoCfg.lastReminderSentMonth) === activeEth.month &&
+        Number(autoCfg.lastReminderSentYear) === activeEth.year;
+      if (alreadySent) return;
+
+      const targetDay = Number(autoCfg.reminderDay || 5);
+      if (activeEth.day < targetDay) return;
+
+      const [targetHourStr, targetMinStr] = String(autoCfg.reminderTime || '09:00').split(':');
+      const targetHour = parseInt(targetHourStr || '9', 10);
+      const targetMin = parseInt(targetMinStr || '0', 10);
+      const nowAddis = getAddisHourMinute();
+      if (nowAddis.hour < targetHour || (nowAddis.hour === targetHour && nowAddis.minute < targetMin)) {
+        return;
+      }
+
+      console.log(`[Auto Reminder Scheduler] Triggering monthly unpaid reminders for ${activeEth.month}/${activeEth.year}`);
+      await dispatchUnpaidReminders({
+        month: activeEth.month,
+        year: activeEth.year,
+        customMessage: autoCfg.reminderMessageTemplate,
+        skipPendingClaims: true,
+        triggeredBy: 'Automated Monthly Scheduler',
+        triggerSource: 'auto_schedule',
+      });
+    } catch (err) {
+      console.warn('[Auto Reminder Scheduler Notice]:', err);
+    }
+  };
+
+  setInterval(checkAndRun, 15 * 60 * 1000);
+}
+
+// ==========================================
 // VITE DEV SERVER MIDDLEWARE / STATIC ASSETS
 // ==========================================
 async function startServer() {
@@ -3591,6 +4459,7 @@ async function startServer() {
   app.listen(port, '0.0.0.0', () => {
     console.log(`[Abarrus Server] Server running on http://0.0.0.0:${port}`);
     console.log(`[Telegram Webhook] Active at: http://0.0.0.0:${port}/api/telegram-webhook`);
+    startAutomatedReminderScheduler();
   });
 }
 

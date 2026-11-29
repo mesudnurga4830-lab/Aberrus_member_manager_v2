@@ -41,6 +41,7 @@ import {
 } from './types';
 import {
   EffectiveAccess,
+  canSendPaymentReminders,
   getAllowedTabsForAccess,
   getDefaultLandingTab,
   getRoleDisplayLabel,
@@ -54,6 +55,7 @@ import { FamilyTreeView } from './components/FamilyTreeView';
 import { ContributionsManager } from './components/ContributionsManager';
 import { UnpaidReport } from './components/UnpaidReport';
 import { AutomationsPanel } from './components/AutomationsPanel';
+import { SecretaryRemindersPanel } from './components/SecretaryRemindersPanel';
 import { MemberPortal } from './components/MemberPortal';
 import { FamilyHeadPortal } from './components/FamilyHeadPortal';
 import { MemberLoginView } from './components/MemberLoginView';
@@ -167,6 +169,11 @@ export default function App() {
     [effectiveAccess, hasMemberProfile, selectedPortalMemberId]
   );
 
+  const hasReminderAccess = useMemo(
+    () => canSendPaymentReminders(effectiveAccess),
+    [effectiveAccess]
+  );
+
   const currentUserEmail = (authFirebaseUser?.email || '').trim();
   const currentUserName =
     effectiveAccess.isMasterAdmin
@@ -224,6 +231,7 @@ export default function App() {
   const [isBatchPaymentOpen, setIsBatchPaymentOpen] = useState(false);
   const [batchPaymentPayerId, setBatchPaymentPayerId] = useState<string | undefined>(undefined);
   const [paymentListInitialType, setPaymentListInitialType] = useState<'ወርሃዊ' | 'ትውልድ'>('ወርሃዊ');
+  const [reminderInitialPeriod, setReminderInitialPeriod] = useState<{ month: number; year: number } | null>(null);
 
   const handleOpenPaymentManager = (memberId?: string, mode: 'list' | 'add' = 'list') => {
     setPaymentManagerMemberId(memberId);
@@ -1651,6 +1659,7 @@ export default function App() {
                 settings={settings}
                 permissions={effectiveAccess.permissions}
                 isMasterAdmin={effectiveAccess.isMasterAdmin}
+                canSendReminders={hasReminderAccess}
                 onApproveContribution={handleApproveContribution}
                 onRejectContribution={handleRejectContribution}
                 onOpenRecordPayment={() => {
@@ -1783,9 +1792,29 @@ export default function App() {
                 contributions={contributions}
                 settings={settings}
                 initialContributionType={paymentListInitialType}
+                canSendReminders={hasReminderAccess}
+                onOpenReminders={(month, year) => {
+                  setReminderInitialPeriod({ month, year });
+                  setCurrentTab('reminders');
+                }}
                 onRecordPayment={(id) => handleOpenRecordPaymentForMember(id)}
                 onOpenPaymentManager={handleOpenPaymentManager}
               />
+            )}
+
+            {currentTab === 'reminders' && hasReminderAccess && (
+              <ErrorBoundary fallbackTitle="የክፍያ ማሳሰቢያ ገጽ ስህተት (Payment Reminders Error)">
+                <SecretaryRemindersPanel
+                  members={members}
+                  families={families}
+                  contributions={contributions}
+                  settings={settings}
+                  onUpdateSettings={handleSaveSettings}
+                  currentUserName={currentUserName}
+                  initialMonth={reminderInitialPeriod?.month}
+                  initialYear={reminderInitialPeriod?.year}
+                />
+              </ErrorBoundary>
             )}
 
             {currentTab === 'leadership' && (

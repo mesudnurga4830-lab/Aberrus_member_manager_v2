@@ -39,6 +39,12 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     descriptionAm: 'የከፈሉ፣ በከፊል እና ያልከፈሉ ስም ዝርዝር መመልከትና ሪፖርት ማውጣት',
   },
   {
+    key: 'send_reminders',
+    labelAm: 'የክፍያ ማሳሰቢያ መላክ (Telegram)',
+    labelEn: 'Send Telegram Payment Reminders',
+    descriptionAm: 'ለወሩ ላልከፈሉ አባላት በቴሌግራም አውቶማቲክ የክፍያ ማሳሰቢያ መላክ',
+  },
+  {
     key: 'manage_complaints',
     labelAm: 'የአባላት ቅሬታዎች መመለስ',
     labelEn: 'Handle Complaints',
@@ -85,6 +91,7 @@ export const ROLE_PRESETS: RolePresetDefinition[] = [
       'record_payments',
       'manage_members',
       'view_payment_lists',
+      'send_reminders',
       'manage_complaints',
       'manage_family_heads',
       'manage_settings',
@@ -101,11 +108,12 @@ export const ROLE_PRESETS: RolePresetDefinition[] = [
     role: 'secretary',
     labelAm: 'የማህበሩ ጸሀፊ (Secretary)',
     labelEn: 'Secretary',
-    descriptionAm: 'የአባላት መዝገብ ያስተዳድራል፣ ቅሬታዎችን ይመልሳል እና ሪፖርቶችን ያያል',
+    descriptionAm: 'የአባላት መዝገብ ያስተዳድራል፣ ቅሬታዎችን ይመልሳል እንዲሁም ላልከፈሉ አባላት በቴሌግራም ማሳሰቢያ ይልካል',
     defaultPermissions: [
       'view_dashboard',
       'manage_members',
       'view_payment_lists',
+      'send_reminders',
       'manage_complaints',
     ],
   },
@@ -208,6 +216,7 @@ export function resolveEffectiveAccess(params: {
       'record_payments',
       'manage_members',
       'view_payment_lists',
+      'send_reminders',
       'manage_complaints',
       'manage_settings',
       'manage_roles',
@@ -237,6 +246,16 @@ export function hasAppPermission(
   return permissions.includes(key);
 }
 
+export function canSendPaymentReminders(params: {
+  isMasterAdmin?: boolean;
+  appRole?: AppRoleType;
+  permissions?: PermissionKey[];
+}): boolean {
+  if (params.isMasterAdmin) return true;
+  if (params.appRole === 'secretary' || params.appRole === 'co_admin') return true;
+  return Boolean(params.permissions?.includes('send_reminders'));
+}
+
 export function getAllowedTabsForAccess(
   access: EffectiveAccess,
   hasMemberProfile: boolean
@@ -250,6 +269,7 @@ export function getAllowedTabsForAccess(
       'tree',
       'contributions',
       'unpaid',
+      'reminders',
       'leadership',
       'corrections',
       'automations',
@@ -279,6 +299,9 @@ export function getAllowedTabsForAccess(
   if (has('view_payment_lists')) {
     tabs.add('unpaid');
   }
+  if (canSendPaymentReminders(access)) {
+    tabs.add('reminders');
+  }
   if (has('manage_family_heads')) {
     tabs.add('heads');
   }
@@ -303,6 +326,7 @@ export function getDefaultLandingTab(access: EffectiveAccess): string {
   if (access.permissions.includes('record_payments')) return 'contributions';
   if (access.permissions.includes('manage_members')) return 'members';
   if (access.permissions.includes('view_payment_lists')) return 'unpaid';
+  if (canSendPaymentReminders(access)) return 'reminders';
   if (access.permissions.includes('manage_family_heads')) return 'heads';
   if (access.permissions.includes('manage_roles')) return 'roles';
   return 'portal';

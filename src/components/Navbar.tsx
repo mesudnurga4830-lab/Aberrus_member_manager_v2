@@ -29,9 +29,10 @@ import {
   Clock,
   UserCog,
   Activity,
+  BellRing,
 } from 'lucide-react';
 import { AppRoleType, ComplaintRecord, PermissionKey, UserRole } from '../types';
-import { getRoleDisplayLabel, hasAppPermission } from '../utils/roles';
+import { canSendPaymentReminders, getRoleDisplayLabel, hasAppPermission } from '../utils/roles';
 import { getLastSavedTimestamp, formatSavedTime, touchSaveTimestamp } from '../utils/storage';
 import { isThisDeviceAdminAuthorized } from '../utils/adminAuth';
 import { googleSignIn, logoutGoogle, initGoogleAuth } from '../firebase';
@@ -176,6 +177,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         return isEn ? 'Contributions Manager' : 'የመዋጮዎች አስተዳደር';
       case 'unpaid':
         return isEn ? 'Paid, Partial & Unpaid Lists' : 'የከፈሉ፣ በከፊል እና ያልከፈሉ ስም ዝርዝር';
+      case 'reminders':
+        return isEn ? 'Telegram Payment Reminders' : 'የቴሌግራም ክፍያ ማሳሰቢያ';
       case 'corrections':
         return isEn ? 'Data Corrections' : 'የመረጃ ማስተካከያ';
       case 'automations':
@@ -196,15 +199,34 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'members', label: isEn ? 'Members' : 'አባላት', icon: Users },
     { id: 'contributions', label: isEn ? 'Payments' : 'ክፍያዎች', icon: CreditCard },
     { id: 'unpaid', label: isEn ? 'Status Lists' : 'የከፈሉ/ያልከፈሉ', icon: ListChecks },
+    { id: 'reminders', label: isEn ? 'Reminders' : 'ማሳሰቢያ', icon: BellRing },
     { id: 'roles', label: isEn ? 'Roles' : 'ሚናዎች', icon: UserCog },
     { id: 'online_users', label: isEn ? 'Online Users' : 'ተጠቃሚዎች ክትትል', icon: Activity },
   ];
+
+  const resolvedRole =
+    appRole ||
+    (isMasterAdmin
+      ? 'super_admin'
+      : userRole === 'admin'
+      ? 'co_admin'
+      : userRole === 'family_head'
+      ? 'family_head'
+      : 'member');
+
+  const hasRemindersAccess = canSendPaymentReminders({
+    isMasterAdmin,
+    appRole: resolvedRole,
+    permissions,
+  });
 
   const visibleNavItems = (
     allowedTabs
       ? navItems.filter((item) => allowedTabs.includes(item.id))
       : navItems.filter((item) => item.id !== 'roles' || isMasterAdmin)
-  ).filter((item) => item.id !== 'online_users' || isMasterAdmin);
+  )
+    .filter((item) => item.id !== 'online_users' || isMasterAdmin)
+    .filter((item) => item.id !== 'reminders' || hasRemindersAccess);
 
   const showNavLinks = userRole === 'admin' || visibleNavItems.length > 1;
   const canSeeComplaintBell =

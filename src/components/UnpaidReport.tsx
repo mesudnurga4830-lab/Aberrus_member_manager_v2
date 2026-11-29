@@ -22,6 +22,7 @@ import {
 } from '../utils/storage';
 import {
   AlertCircle,
+  BellRing,
   Calendar,
   Check,
   CheckCircle2,
@@ -32,6 +33,7 @@ import {
   Layers,
   ListChecks,
   Search,
+  Send,
   Users,
 } from 'lucide-react';
 
@@ -47,6 +49,8 @@ interface UnpaidReportProps {
   onRecordPayment: (memberId: string) => void;
   onOpenPaymentManager?: (memberId?: string, mode?: 'list' | 'add') => void;
   initialContributionType?: ContributionListMode;
+  canSendReminders?: boolean;
+  onOpenReminders?: (month: number, year: number) => void;
 }
 
 interface CategorizedMemberRow {
@@ -72,6 +76,8 @@ export const UnpaidReport: React.FC<UnpaidReportProps> = ({
   onRecordPayment,
   onOpenPaymentManager,
   initialContributionType = 'ወርሃዊ',
+  canSendReminders = false,
+  onOpenReminders,
 }) => {
   const currentDate = getCurrentEthiopianDate();
   const [contributionMode, setContributionMode] = useState<ContributionListMode>(initialContributionType);
@@ -940,6 +946,36 @@ export const UnpaidReport: React.FC<UnpaidReportProps> = ({
           )}
         </div>
       </div>
+
+      {/* Secretary Automated Telegram Reminder Quick Launch */}
+      {contributionMode === 'ወርሃዊ' &&
+        canSendReminders &&
+        onOpenReminders &&
+        unpaidRows.length > 0 && (
+          <div className="bg-gradient-to-r from-[#517DA2]/15 via-[#1DAB61]/10 to-[#155544]/15 border-2 border-[#517DA2]/45 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+            <div className="flex items-start sm:items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#155544] text-white flex items-center justify-center shrink-0 shadow-xs">
+                <BellRing className="w-5 h-5 text-[#FFD700]" />
+              </div>
+              <div>
+                <h3 className="text-xs sm:text-sm font-extrabold text-[#155544]">
+                  ለ{monthName} {selectedYear} ያልከፈሉ {unpaidRows.length} አባላት በቴሌግራም ማሳሰቢያ ይላኩ
+                </h3>
+                <p className="text-[11px] font-semibold text-neutral-800">
+                  ጸሀፊው በቀጥታ በቴሌግራም ቦት ወይም በራስ-ሰር መርሐግብር (Automated Reminder) ለያልከፈሉ አባላት ማሳሰቢያ መላክ ይችላል።
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenReminders(selectedMonth, selectedYear)}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#155544] hover:bg-[#417E38] text-white text-xs font-extrabold transition-colors shadow-xs cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Send className="w-3.5 h-3.5 text-[#FFD700]" />
+              <span>በቴሌግራም ማሳሰቢያ ላክ ({unpaidRows.length})</span>
+            </button>
+          </div>
+        )}
 
       {/* Filters & Category View Switcher */}
       <div className="bg-white p-4 rounded-2xl border-2 border-[#5A8FBB]/45 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
