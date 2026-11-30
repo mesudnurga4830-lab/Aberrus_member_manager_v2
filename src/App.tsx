@@ -38,6 +38,8 @@ import {
   RoleAssignment,
   UserPresenceRecord,
   LoginMethodType,
+  DelegatedActivityCategory,
+  DelegatedActivityRecord,
 } from './types';
 import {
   EffectiveAccess,
@@ -77,6 +79,7 @@ import { LeadershipView } from './components/LeadershipView';
 import { DataCorrectionView } from './components/DataCorrectionView';
 import { RoleManagementView } from './components/RoleManagementView';
 import { OnlineUsersMonitor, isPresenceUserOnline } from './components/OnlineUsersMonitor';
+import { DelegatedActivitiesMonitor } from './components/DelegatedActivitiesMonitor';
 import { TelegramDispatchModal } from './components/TelegramDispatchModal';
 import { BulkImportModal } from './components/BulkImportModal';
 import { AdminMemberPaymentManagerModal } from './components/AdminMemberPaymentManagerModal';
@@ -120,6 +123,8 @@ import {
   markUserPresenceOffline,
   sendOfflinePresenceKeepalive,
   subscribeToUserPresence,
+  logDelegatedActivity,
+  subscribeToDelegatedActivities,
 } from './firebase';
 import type { User as FirebaseUser } from 'firebase/auth';
 import {
@@ -250,6 +255,11 @@ export default function App() {
   const [presenceError, setPresenceError] = useState<string | null>(null);
   const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
   const cachedIdTokenRef = useRef<string | null>(null);
+
+  // Super Admin ONLY: Delegated Role Holders Overall Activities Audit Log
+  const [delegatedActivities, setDelegatedActivities] = useState<DelegatedActivityRecord[]>([]);
+  const [isActivitiesLoading, setIsActivitiesLoading] = useState<boolean>(false);
+  const [activitiesError, setActivitiesError] = useState<string | null>(null);
 
   // Admin real-time complaint notification states
   const [adminComplaints, setAdminComplaints] = useState<ComplaintRecord[]>([]);
@@ -444,6 +454,7 @@ export default function App() {
     }
     cachedIdTokenRef.current = null;
     setPresenceUsers([]);
+    setDelegatedActivities([]);
     setAuthFirebaseUser(null);
     setSelectedPortalMemberId('');
     try {
@@ -483,6 +494,15 @@ export default function App() {
     saveSettings(nextSettings);
     setSettings(nextSettings);
     await saveSettingsToFirestore(nextSettings);
+    recordDelegatedActivity({
+      actionType: 'settings_update',
+      actionTitleAm: 'የማህበሩ ቅንብር / ተመን ተሻሽሏል',
+      actionTitleEn: 'Updated association settings',
+      summaryAm: 'የማህበሩን ቅንብር፣ ተመን ወይም የአመራር መረጃ አዘምነዋል',
+      targetType: 'settings',
+      targetId: 'association_settings',
+      targetName: 'ቅንብሮች',
+    });
   };
 
   const currentDate = getCurrentEthiopianDate();
@@ -695,6 +715,52 @@ export default function App() {
   const activeMatchedMemberId = activeMatchedMember?.id || '';
   const activeMatchedMemberPhone = activeMatchedMember?.phone || '';
 
+  const recordDelegatedActivity = (entry: {
+    actionType: DelegatedActivityCategory;
+    actionTitleAm: string;
+    actionTitleEn?: string;
+    summaryAm: string;
+    summaryEn?: string;
+    targetType?: 'member' | 'contribution' | 'family' | 'complaint' | 'reminder' | 'settings' | 'system';
+    targetId?: string;
+    targetName?: string;
+    details?: string;
+  }) => {
+    if (
+      !authFirebaseUser ||
+      effectiveAccess.isMasterAdmin ||
+      (effectiveAccess.permissions.length === 0 && userRole !== 'family_head')
+    ) {
+      return;
+    }
+
+    const rawEmail = String(authFirebaseUser.email || '').trim().toLowerCase();
+    const derivedPhone = rawEmail.endsWith('@abarrus.local')
+      ? normalizePhoneNumber(rawEmail.replace(/@abarrus\.local$/i, ''))
+      : '';
+    const actorPhone =
+      activeMatchedMemberPhone || derivedPhone || effectiveAccess.assignment?.phone || '';
+    const actorEmail =
+      rawEmail && !rawEmail.endsWith('@abarrus.local')
+        ? rawEmail
+        : effectiveAccess.assignment?.email || '';
+
+    void logDelegatedActivity({
+      actorUid: authFirebaseUser.uid,
+      actorName: currentUserName,
+      actorPhone: actorPhone || undefined,
+      actorEmail: actorEmail || undefined,
+      actorRole: effectiveAccess.appRole,
+      actorRoleLabel: getRoleDisplayLabel(
+        effectiveAccess.appRole,
+        'am',
+        effectiveAccess.assignment?.roleLabel
+      ),
+      actorPermissions: effectiveAccess.permissions,
+      ...entry,
+    });
+  };
+
   // Real-time User Presence Heartbeat (every 60s) & Tab-Close Offline Tracking for EVERY logged-in user
   useEffect(() => {
     if (isAuthChecking || !authFirebaseUser || isLoginPage || authAccessError) {
@@ -818,6 +884,35 @@ export default function App() {
     };
   }, [isAuthChecking, authFirebaseUser, effectiveAccess.isMasterAdmin]);
 
+  // Super Admin ONLY: Real-time listener for 'delegated_activities' audit log collection
+  useEffect(() => {
+    if (isAuthChecking || !authFirebaseUser || !effectiveAccess.isMasterAdmin) {
+      setDelegatedActivities([]);
+      setIsActivitiesLoading(false);
+      setActivitiesError(null);
+      return;
+    }
+
+    setIsActivitiesLoading(true);
+    setActivitiesError(null);
+
+    const unsubActivities = subscribeToDelegatedActivities(
+      (list) => {
+        setDelegatedActivities(list);
+        setIsActivitiesLoading(false);
+      },
+      (err) => {
+        console.warn('[App Delegated Activities Subscription Error]:', err);
+        setActivitiesError('የተወካዮችን አጠቃላይ እንቅስቃሴ መዝገብ ከFirestore ማንበብ አልተቻለም።');
+        setIsActivitiesLoading(false);
+      }
+    );
+
+    return () => {
+      unsubActivities();
+    };
+  }, [isAuthChecking, authFirebaseUser, effectiveAccess.isMasterAdmin]);
+
   // Real-time Admin Notification listener for newly submitted Member Complaints
   useEffect(() => {
     const canViewComplaints =
@@ -895,6 +990,16 @@ export default function App() {
     if (!canHandleComplaintsFlag) return;
     if (complaint && complaint.id && complaint.isReadByAdmin !== true) {
       void markComplaintAsReadInFirestore(complaint.id);
+      const senderLabel = complaint.firstName || complaint.memberName || 'አባል';
+      recordDelegatedActivity({
+        actionType: 'complaint_read',
+        actionTitleAm: 'ቅሬታ እንደተነበበ ምልክት ተደርጓል',
+        actionTitleEn: 'Marked complaint as read',
+        summaryAm: `የ${senderLabel}${complaint.memberId ? ` (${complaint.memberId})` : ''} ቅሬታ ከፍተው አንብበዋል`,
+        targetType: 'complaint',
+        targetId: complaint.memberId || complaint.id,
+        targetName: senderLabel,
+      });
     }
     setLiveComplaintToast(null);
     setCurrentTab(canViewDashboard ? 'dashboard' : 'complaints');
@@ -1022,6 +1127,16 @@ export default function App() {
     const updatedList = [newCon, ...contributions.filter((c) => c.id !== newCon.id)];
     setContributions(updatedList);
     await saveContributionToFirestore(newCon);
+    recordDelegatedActivity({
+      actionType: 'payment_record',
+      actionTitleAm: 'አዲስ ክፍያ ተመዝግቧል',
+      actionTitleEn: 'Recorded contribution payment',
+      summaryAm: `ለ${newCon.memberName} (${newCon.memberId}) የ${Number(newCon.paidAmount ?? newCon.amount ?? 0).toLocaleString()} ብር ${newCon.type} ክፍያ መዝግበዋል`,
+      targetType: 'contribution',
+      targetId: newCon.id,
+      targetName: newCon.memberName,
+      details: `${newCon.type === 'ትውልድ' ? 'የትውልድ መዋጮ' : `${newCon.ethiopianMonthName || newCon.ethiopianMonth} ${newCon.ethiopianYear}`} · ${newCon.paymentMethod || ''}${newCon.transactionRef ? ` · Ref: ${newCon.transactionRef}` : ''}`,
+    });
     if (effectiveAccess.isMasterAdmin && isPaidOrPartialStatus(newCon.status)) {
       const m = members.find((mem) => mem.id === newCon.memberId);
       const reportText = formatSinglePaymentTelegramReport(newCon, m, updatedList, settings);
@@ -1043,6 +1158,19 @@ export default function App() {
     setContributions(updatedList);
     for (const c of newCons) {
       await saveContributionToFirestore(c);
+    }
+    if (newCons.length > 0) {
+      const totalAmt = newCons.reduce((s, c) => s + Number(c.paidAmount ?? c.amount ?? 0), 0);
+      recordDelegatedActivity({
+        actionType: 'payment_record',
+        actionTitleAm: 'የጅምላ ክፍያ ተመዝግቧል (Batch)',
+        actionTitleEn: 'Recorded batch contributions',
+        summaryAm: `${newCons.length} ክፍያዎችን (ጠቅላላ ${totalAmt.toLocaleString()} ብር) መዝግበዋል`,
+        targetType: 'contribution',
+        targetId: newCons[0].id,
+        targetName: newCons[0].memberName,
+        details: newCons.slice(0, 6).map((c) => `${c.memberName}: ${Number(c.paidAmount ?? c.amount ?? 0)} ብር`).join(', '),
+      });
     }
     const approvedCons = effectiveAccess.isMasterAdmin
       ? newCons.filter((c) => isPaidOrPartialStatus(c.status))
@@ -1112,9 +1240,21 @@ export default function App() {
     } catch (err) {
       console.warn('[Firestore] Error deleting contribution from Firestore:', err);
     }
+    if (existing) {
+      recordDelegatedActivity({
+        actionType: 'payment_delete',
+        actionTitleAm: 'ያልጸደቀ ክፍያ ተሰርዟል',
+        actionTitleEn: 'Deleted pending contribution',
+        summaryAm: `የ${existing.memberName} (${existing.memberId}) የ${Number(existing.paidAmount ?? existing.amount ?? 0).toLocaleString()} ብር ክፍያ ሰርዘዋል`,
+        targetType: 'contribution',
+        targetId: existing.id,
+        targetName: existing.memberName,
+      });
+    }
   };
 
   const handleDeleteMember = async (id: string) => {
+    const targetMember = members.find((m) => m.id === id);
     deleteMember(id);
     setMembers(getMembers());
     setFamilies(getFamilies());
@@ -1123,6 +1263,17 @@ export default function App() {
       await deleteMemberFromFirestore(id);
     } catch (err) {
       console.warn('[Firestore] Error deleting member from Firestore:', err);
+    }
+    if (targetMember) {
+      recordDelegatedActivity({
+        actionType: 'member_delete',
+        actionTitleAm: 'አባል ተሰርዟል',
+        actionTitleEn: 'Deleted member',
+        summaryAm: `${targetMember.fullName} (${targetMember.id}) ከአባላት መዝገብ ተሰርዟል`,
+        targetType: 'member',
+        targetId: targetMember.id,
+        targetName: targetMember.fullName,
+      });
     }
   };
 
@@ -1143,6 +1294,16 @@ export default function App() {
     } catch (err) {
       console.warn('[Firestore] Error saving member to Firestore:', err);
     }
+    recordDelegatedActivity({
+      actionType: 'member_register',
+      actionTitleAm: 'አዲስ አባል ተመዝግቧል',
+      actionTitleEn: 'Registered new member',
+      summaryAm: `አዲስ አባል ${newMember.fullName} (${newMember.id}) በ${newMember.familyName} (${newMember.familyId}) መዝግበዋል`,
+      targetType: 'member',
+      targetId: newMember.id,
+      targetName: newMember.fullName,
+      details: `ትውልድ: ${newMember.generation}ኛ${newMember.phone ? ` · ስልክ: ${newMember.phone}` : ''}${newMember.telegram ? ` · Telegram: ${newMember.telegram}` : ''}`,
+    });
   };
 
   const handleUpdateContributionStatus = async (id: string, status: ContributionStatus) => {
@@ -1229,9 +1390,20 @@ export default function App() {
   };
 
   const handleUpdateFamilyContact = (familyId: string, phone: string, telegram: string) => {
+    const fam = families.find((f) => f.id === familyId);
     updateFamily(familyId, { phone, telegram });
     setFamilies(getFamilies());
     setMembers(getMembers());
+    recordDelegatedActivity({
+      actionType: 'family_contact_update',
+      actionTitleAm: 'የቤተሰብ ተወካይ አድራሻ ተስተካክሏል',
+      actionTitleEn: 'Updated family representative contact',
+      summaryAm: `የ${fam?.familyName || familyId} ተወካይ ስልክ/ቴሌግራም አዘምነዋል`,
+      targetType: 'family',
+      targetId: familyId,
+      targetName: fam?.familyName || familyId,
+      details: `ስልክ: ${phone || '-'} · Telegram: ${telegram || '-'}`,
+    });
   };
 
   const handleToggleMonthlyStatus = async (
@@ -1327,6 +1499,17 @@ export default function App() {
         await saveContributionToFirestore(newCon);
         targetCon = newCon;
       }
+      if (targetCon) {
+        recordDelegatedActivity({
+          actionType: 'payment_record',
+          actionTitleAm: 'የወርሃዊ ክፍያ ሁኔታ ተመዝግቧል',
+          actionTitleEn: 'Marked monthly contribution',
+          summaryAm: `ለ${member.fullName} (${member.id}) የ${getEthiopianMonthName(month)} ${year} ወርሃዊ ክፍያ (${rate.toLocaleString()} ብር) መዝግበዋል`,
+          targetType: 'contribution',
+          targetId: targetCon.id,
+          targetName: member.fullName,
+        });
+      }
       if (effectiveAccess.isMasterAdmin && targetCon && isPaidOrPartialStatus(targetCon.status)) {
         const reportText = formatSinglePaymentTelegramReport(targetCon, member, nextContribs, settings);
         void dispatchApprovedPaymentReportToGroup({
@@ -1343,6 +1526,15 @@ export default function App() {
         deleteContribution(existingCon.id);
         setContributions((prev) => prev.filter((c) => c.id !== existingCon.id));
         await deleteContributionFromFirestore(existingCon.id);
+        recordDelegatedActivity({
+          actionType: 'payment_delete',
+          actionTitleAm: 'የወርሃዊ ክፍያ ተሰርዟል',
+          actionTitleEn: 'Removed monthly contribution',
+          summaryAm: `የ${member.fullName} (${member.id}) የ${getEthiopianMonthName(month)} ${year} ወርሃዊ ክፍያ አንስተዋል`,
+          targetType: 'contribution',
+          targetId: existingCon.id,
+          targetName: member.fullName,
+        });
       }
     }
   };
@@ -1422,6 +1614,17 @@ export default function App() {
         await saveContributionToFirestore(newCon);
         targetCon = newCon;
       }
+      if (targetCon) {
+        recordDelegatedActivity({
+          actionType: 'payment_record',
+          actionTitleAm: 'የትውልድ መዋጮ ተመዝግቧል',
+          actionTitleEn: 'Marked generation contribution',
+          summaryAm: `ለ${member.fullName} (${member.id}) የትውልድ መዋጮ (${genRate.toLocaleString()} ብር) መዝግበዋል`,
+          targetType: 'contribution',
+          targetId: targetCon.id,
+          targetName: member.fullName,
+        });
+      }
       if (effectiveAccess.isMasterAdmin && targetCon && isPaidOrPartialStatus(targetCon.status)) {
         const reportText = formatSinglePaymentTelegramReport(targetCon, member, nextContribs, settings);
         void dispatchApprovedPaymentReportToGroup({
@@ -1438,6 +1641,15 @@ export default function App() {
         deleteContribution(existingCon.id);
         setContributions((prev) => prev.filter((c) => c.id !== existingCon.id));
         await deleteContributionFromFirestore(existingCon.id);
+        recordDelegatedActivity({
+          actionType: 'payment_delete',
+          actionTitleAm: 'የትውልድ መዋጮ ተሰርዟል',
+          actionTitleEn: 'Removed generation contribution',
+          summaryAm: `የ${member.fullName} (${member.id}) የትውልድ መዋጮ አንስተዋል`,
+          targetType: 'contribution',
+          targetId: existingCon.id,
+          targetName: member.fullName,
+        });
       }
     }
   };
@@ -1495,6 +1707,17 @@ export default function App() {
         onOpenComplaintNotification={(c) => handleJumpToAdminComplaints(c)}
         onMarkAllComplaintsRead={(ids) => {
           void markAllComplaintsAsReadInFirestore(ids);
+          if (ids.length > 0) {
+            recordDelegatedActivity({
+              actionType: 'complaint_read',
+              actionTitleAm: 'ሁሉም ቅሬታዎች እንደተነበቡ ምልክት ተደርጓል',
+              actionTitleEn: 'Marked all complaints as read',
+              summaryAm: `${ids.length} ቅሬታዎችን እንደተነበቡ ምልክት አድርገዋል`,
+              targetType: 'complaint',
+              targetId: 'BULK_READ',
+              targetName: `${ids.length} ቅሬታዎች`,
+            });
+          }
         }}
         onViewAllComplaints={() => handleJumpToAdminComplaints()}
         appRole={effectiveAccess.appRole}
@@ -1803,6 +2026,15 @@ export default function App() {
                 presenceUsers={effectiveAccess.isMasterAdmin ? presenceUsers : undefined}
                 isPresenceLoading={effectiveAccess.isMasterAdmin ? isPresenceLoading : false}
                 presenceError={effectiveAccess.isMasterAdmin ? presenceError : null}
+                delegatedActivities={effectiveAccess.isMasterAdmin ? delegatedActivities : undefined}
+                isActivitiesLoading={effectiveAccess.isMasterAdmin ? isActivitiesLoading : false}
+                activitiesError={effectiveAccess.isMasterAdmin ? activitiesError : null}
+                onComplaintActivityLogged={(entry) =>
+                  recordDelegatedActivity({
+                    targetType: 'complaint',
+                    ...entry,
+                  })
+                }
               />
             )}
 
@@ -1844,10 +2076,21 @@ export default function App() {
                     }
                     setMembers(getMembers());
                     setContributions(getContributions());
+                    const payer = members.find((m) => m.id === payerId);
+                    recordDelegatedActivity({
+                      actionType: 'payment_record',
+                      actionTitleAm: 'የአባል ቀሪ ሂሳብ ክፍያ ተከፍሏል',
+                      actionTitleEn: 'Allocated wallet payment',
+                      summaryAm: `ከ${payer?.fullName || payerId} ሂሳብ ${createdContributions.length} ክፍያዎችን መዝግበዋል`,
+                      targetType: 'contribution',
+                      targetId: payerId,
+                      targetName: payer?.fullName || payerId,
+                    });
                   }}
                   onDeleteMember={handleDeleteMember}
                   onUpdateMember={async (id, updates) => {
                     if (!canFullManageMembersFlag && !canEditContactsFlag) return;
+                    const prevMember = members.find((m) => m.id === id);
                     const safeUpdates =
                       !canFullManageMembersFlag && canEditContactsFlag
                         ? {
@@ -1871,6 +2114,54 @@ export default function App() {
                       } catch (err) {
                         console.warn('[Firestore] Error saving updated member:', err);
                       }
+                      const changes: string[] = [];
+                      let hasContactChange = false;
+                      let hasNonContactChange = false;
+                      if (safeUpdates.phone !== undefined && safeUpdates.phone !== prevMember?.phone) {
+                        changes.push(`ስልክ: ${prevMember?.phone || '-'} -> ${safeUpdates.phone || '-'}`);
+                        hasContactChange = true;
+                      }
+                      if (safeUpdates.telegram !== undefined && safeUpdates.telegram !== prevMember?.telegram) {
+                        changes.push(`Telegram: ${prevMember?.telegram || '-'} -> ${safeUpdates.telegram || '-'}`);
+                        hasContactChange = true;
+                      }
+                      if (safeUpdates.fullName !== undefined && safeUpdates.fullName !== prevMember?.fullName) {
+                        changes.push(`ስም: ${prevMember?.fullName || '-'} -> ${safeUpdates.fullName}`);
+                        hasNonContactChange = true;
+                      }
+                      if (safeUpdates.familyId !== undefined && safeUpdates.familyId !== prevMember?.familyId) {
+                        changes.push(`ቤተሰብ: ${prevMember?.familyId || '-'} -> ${safeUpdates.familyId}`);
+                        hasNonContactChange = true;
+                      }
+                      if (safeUpdates.generation !== undefined && safeUpdates.generation !== prevMember?.generation) {
+                        changes.push(`ትውልድ: ${prevMember?.generation || '-'} -> ${safeUpdates.generation}`);
+                        hasNonContactChange = true;
+                      }
+                      if (safeUpdates.isMinor !== undefined && safeUpdates.isMinor !== prevMember?.isMinor) {
+                        changes.push(`18-: ${prevMember?.isMinor ? 'አዎ' : 'አይ'} -> ${safeUpdates.isMinor ? 'አዎ' : 'አይ'}`);
+                        hasNonContactChange = true;
+                      }
+                      if (safeUpdates.isSpouse !== undefined && safeUpdates.isSpouse !== prevMember?.isSpouse) {
+                        changes.push(`ትዳር አጋር: ${prevMember?.isSpouse ? 'አዎ' : 'አይ'} -> ${safeUpdates.isSpouse ? 'አዎ' : 'አይ'}`);
+                        hasNonContactChange = true;
+                      }
+                      const isContactOnly = hasContactChange && !hasNonContactChange;
+                      recordDelegatedActivity({
+                        actionType: isContactOnly ? 'member_contact_update' : 'member_update',
+                        actionTitleAm: isContactOnly
+                          ? 'የአባል ስልክ/ቴሌግራም ተስተካክሏል'
+                          : 'የአባል መረጃ ተስተካክሏል',
+                        actionTitleEn: isContactOnly
+                          ? 'Updated member phone/Telegram'
+                          : 'Updated member profile',
+                        summaryAm: isContactOnly
+                          ? `የ${updated.fullName} (${updated.id}) ስልክ እና ቴሌግራም መረጃ አዘምነዋል`
+                          : `የ${updated.fullName} (${updated.id}) የአባልነት መረጃ አዘምነዋል`,
+                        targetType: 'member',
+                        targetId: updated.id,
+                        targetName: updated.fullName,
+                        details: changes.length > 0 ? changes.join(' | ') : undefined,
+                      });
                     }
                   }}
                   onToggleMonthlyStatus={handleToggleMonthlyStatus}
@@ -1967,6 +2258,7 @@ export default function App() {
                       : reminderAllowedModes[0]
                   }
                   onDispatchTelegram={(payload) => setTelegramDispatchPayload(payload)}
+                  onActivityLogged={(entry) => recordDelegatedActivity(entry)}
                 />
               </ErrorBoundary>
             )}
@@ -1999,6 +2291,12 @@ export default function App() {
                             }
                           }
                         : undefined
+                    }
+                    onActivityLogged={(entry) =>
+                      recordDelegatedActivity({
+                        targetType: 'complaint',
+                        ...entry,
+                      })
                     }
                   />
                 </div>
@@ -2076,6 +2374,17 @@ export default function App() {
                   users={presenceUsers}
                   isLoading={isPresenceLoading}
                   error={presenceError}
+                  lang={lang}
+                />
+              </ErrorBoundary>
+            )}
+
+            {currentTab === 'activities' && effectiveAccess.isMasterAdmin && (
+              <ErrorBoundary fallbackTitle="የተወካዮች አጠቃላይ እንቅስቃሴ ገጽ ስህተት (Activities Monitor Error)">
+                <DelegatedActivitiesMonitor
+                  activities={delegatedActivities}
+                  isLoading={isActivitiesLoading}
+                  error={activitiesError}
                   lang={lang}
                 />
               </ErrorBoundary>
@@ -2197,6 +2506,15 @@ export default function App() {
             } else {
               setMembers(getMembers());
             }
+            recordDelegatedActivity({
+              actionType: 'member_register',
+              actionTitleAm: 'አባላት በጅምላ ፋይል ተመዝግበዋል',
+              actionTitleEn: 'Bulk imported members',
+              summaryAm: `በCSV/ፋይል አባላትን በጅምላ አስመጥተዋል (አጠቃላይ አባላት: ${live?.length || getMembers().length})`,
+              targetType: 'member',
+              targetId: 'BULK_IMPORT',
+              targetName: 'Bulk Import',
+            });
           }}
         />
       )}
@@ -2272,6 +2590,16 @@ export default function App() {
             }
             setMembers(getMembers());
             setContributions(getContributions());
+            const payer = members.find((m) => m.id === payerId);
+            recordDelegatedActivity({
+              actionType: 'payment_record',
+              actionTitleAm: 'የጅምላ ደረሰኝ/ቀሪ ሂሳብ ክፍያ ተከፍሏል',
+              actionTitleEn: 'Allocated batch/wallet payment',
+              summaryAm: `ከ${payer?.fullName || payerId} ሂሳብ ${createdContributions.length} ክፍያዎችን መዝግበዋል`,
+              targetType: 'contribution',
+              targetId: payerId,
+              targetName: payer?.fullName || payerId,
+            });
           }}
           onDispatchTelegram={(payload) => setTelegramDispatchPayload(payload)}
         />
@@ -2324,6 +2652,17 @@ export default function App() {
           bothText={telegramDispatchPayload.bothText}
           defaultSendMode={telegramDispatchPayload.defaultSendMode}
           onClose={() => setTelegramDispatchPayload(null)}
+          onActionLogged={({ channel, recipientName, recipientRole, phone, sendMode }) =>
+            recordDelegatedActivity({
+              actionType: 'report_share',
+              actionTitleAm: 'ሪፖርት / ሊንክ ተጋርቷል',
+              actionTitleEn: 'Shared report / portal link',
+              summaryAm: `ለ${recipientName} (${recipientRole}) በ${channel} ሪፖርት/ሊንክ ልከዋል`,
+              targetType: 'reminder',
+              targetName: recipientName,
+              details: `ዘዴ: ${channel} · አማራጭ: ${sendMode}${phone ? ` · ስልክ: ${phone}` : ''}`,
+            })
+          }
         />
       )}
 

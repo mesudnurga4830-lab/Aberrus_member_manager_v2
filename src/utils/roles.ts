@@ -497,6 +497,7 @@ export function getAllowedTabsForAccess(
       'automations',
       'roles',
       'online_users',
+      'activities',
     ];
   }
 

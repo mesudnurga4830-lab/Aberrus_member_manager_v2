@@ -28,10 +28,20 @@ import {
 
 interface DashboardComplaintsPanelProps {
   onNavigateToMember?: (memberId: string) => void;
+  onActivityLogged?: (entry: {
+    actionType: 'complaint_reply' | 'complaint_read' | 'complaint_delete';
+    actionTitleAm: string;
+    actionTitleEn: string;
+    summaryAm: string;
+    targetId?: string;
+    targetName?: string;
+    details?: string;
+  }) => void;
 }
 
 export const DashboardComplaintsPanel: React.FC<DashboardComplaintsPanelProps> = ({
   onNavigateToMember,
+  onActivityLogged,
 }) => {
   const [complaints, setComplaints] = useState<ComplaintRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -133,6 +143,16 @@ export const DashboardComplaintsPanel: React.FC<DashboardComplaintsPanelProps> =
 
     try {
       await replyToComplaintInFirestore(compId, replyText);
+      const senderLabel = comp.firstName || comp.memberName || 'አባል';
+      onActivityLogged?.({
+        actionType: 'complaint_reply',
+        actionTitleAm: 'ለአባል ቅሬታ መልስ ተሰጥቷል',
+        actionTitleEn: 'Replied to member complaint',
+        summaryAm: `ለ${senderLabel}${comp.memberId ? ` (${comp.memberId})` : ''} ቅሬታ መልስ ሰጥተዋል`,
+        targetId: comp.memberId || compId,
+        targetName: senderLabel,
+        details: `ቅሬታ፡ ${String(comp.complaintText || '').slice(0, 140)} | ምላሽ፡ ${replyText.slice(0, 200)}`,
+      });
       setReplyDrafts((prev) => ({ ...prev, [compId]: '' }));
       setFeedbackMap((prev) => ({
         ...prev,
@@ -156,10 +176,21 @@ export const DashboardComplaintsPanel: React.FC<DashboardComplaintsPanelProps> =
 
   const handleDeleteSingle = async (compId: string) => {
     if (!compId) return;
+    const targetComp = complaints.find((c) => c.id === compId);
     setDeletingId(compId);
     setPanelBanner(null);
     try {
       await deleteComplaintFromFirestore(compId);
+      const senderLabel = targetComp?.firstName || targetComp?.memberName || 'አባል';
+      onActivityLogged?.({
+        actionType: 'complaint_delete',
+        actionTitleAm: 'ቅሬታ ተሰርዟል',
+        actionTitleEn: 'Deleted complaint',
+        summaryAm: `የ${senderLabel}${targetComp?.memberId ? ` (${targetComp.memberId})` : ''} ቅሬታ ተሰርዟል`,
+        targetId: targetComp?.memberId || compId,
+        targetName: senderLabel,
+        details: targetComp?.complaintText ? targetComp.complaintText.slice(0, 200) : undefined,
+      });
       setConfirmDeleteId(null);
       setSelectedIds((prev) => prev.filter((id) => id !== compId));
       setPanelBanner({
@@ -183,6 +214,14 @@ export const DashboardComplaintsPanel: React.FC<DashboardComplaintsPanelProps> =
     setPanelBanner(null);
     try {
       const deletedCount = await deleteComplaintsBatchFromFirestore(selectedIds);
+      onActivityLogged?.({
+        actionType: 'complaint_delete',
+        actionTitleAm: 'ቅሬታዎች በጅምላ ተሰርዘዋል',
+        actionTitleEn: 'Bulk deleted complaints',
+        summaryAm: `${deletedCount} ቅሬታዎችን በጅምላ ሰርዘዋል`,
+        targetId: 'BULK_COMPLAINTS',
+        targetName: `${deletedCount} ቅሬታዎች`,
+      });
       setSelectedIds([]);
       setConfirmBulkDelete(false);
       setPanelBanner({
@@ -455,7 +494,17 @@ export const DashboardComplaintsPanel: React.FC<DashboardComplaintsPanelProps> =
                     {!resolved && comp.isReadByAdmin !== true && (
                       <button
                         type="button"
-                        onClick={() => void markComplaintAsReadInFirestore(comp.id)}
+                        onClick={async () => {
+                          await markComplaintAsReadInFirestore(comp.id);
+                          onActivityLogged?.({
+                            actionType: 'complaint_read',
+                            actionTitleAm: 'ቅሬታ እንደተነበበ ምልክት ተደርጓል',
+                            actionTitleEn: 'Marked complaint as read',
+                            summaryAm: `የ${senderName}${comp.memberId ? ` (${comp.memberId})` : ''} ቅሬታ እንደተነበበ ምልክት አድርገዋል`,
+                            targetId: comp.memberId || comp.id,
+                            targetName: senderName,
+                          });
+                        }}
                         title="እንደተነበበ ምልክት አድርግ"
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 cursor-pointer transition-colors"
                       >

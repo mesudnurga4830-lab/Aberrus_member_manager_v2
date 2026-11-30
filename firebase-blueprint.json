@@ -243,6 +243,50 @@
         "details": { "type": "object" }
       },
       "required": ["id", "type", "recipient", "memberId", "memberName", "subject", "status", "sentAt"]
+    },
+    "DelegatedActivity": {
+      "title": "DelegatedActivity",
+      "description": "Immutable audit log of changes and actions performed by delegated role holders, readable exclusively by Super Admin",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorPhone": { "type": "string", "maxLength": 40 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorRole": { "type": "string", "enum": ["super_admin", "co_admin", "finance_officer", "secretary", "family_head", "member"] },
+        "actorRoleLabel": { "type": "string", "maxLength": 100 },
+        "actorPermissions": { "type": "array" },
+        "actionType": {
+          "type": "string",
+          "enum": [
+            "member_register",
+            "member_contact_update",
+            "member_update",
+            "member_delete",
+            "family_contact_update",
+            "payment_record",
+            "payment_delete",
+            "complaint_reply",
+            "complaint_read",
+            "complaint_delete",
+            "reminder_dispatch",
+            "report_share",
+            "settings_update"
+          ]
+        },
+        "actionTitleAm": { "type": "string", "maxLength": 160 },
+        "actionTitleEn": { "type": "string", "maxLength": 160 },
+        "summaryAm": { "type": "string", "maxLength": 600 },
+        "summaryEn": { "type": "string", "maxLength": 600 },
+        "targetType": { "type": "string", "enum": ["member", "contribution", "family", "complaint", "reminder", "settings", "system"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "targetName": { "type": "string", "maxLength": 160 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdAtIso": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "actorUid", "actorName", "actorRole", "actionType", "actionTitleAm", "summaryAm", "createdAt", "createdAtIso"]
     }
   },
   "firestore": {
@@ -288,6 +332,10 @@
     "/user_presence/{userId}": {
       "schema": "UserPresence",
       "description": "Real-time user online presence and last seen heartbeats"
+    },
+    "/delegated_activities/{activityId}": {
+      "schema": "DelegatedActivity",
+      "description": "Immutable activity audit log for actions performed by delegated role holders"
     },
     "/notificationLogs/{logId}": {
       "schema": "NotificationLog",

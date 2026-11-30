@@ -102,6 +102,54 @@ service cloud.firestore {
         && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 
+    function isValidDelegatedActivity(data) {
+      return data.keys().hasAll([
+          'id', 'actorUid', 'actorName', 'actorRole',
+          'actionType', 'actionTitleAm', 'summaryAm', 'createdAt', 'createdAtIso'
+        ])
+        && data.keys().hasOnly([
+          'id', 'actorUid', 'actorName', 'actorPhone', 'actorEmail',
+          'actorRole', 'actorRoleLabel', 'actorPermissions',
+          'actionType', 'actionTitleAm', 'actionTitleEn',
+          'summaryAm', 'summaryEn', 'targetType', 'targetId', 'targetName',
+          'details', 'createdAt', 'createdAtIso'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
+        && data.actorUid == request.auth.uid
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.actorRole in ['super_admin', 'co_admin', 'finance_officer', 'secretary', 'family_head', 'member']
+        && data.actionType in [
+          'member_register', 'member_contact_update', 'member_update', 'member_delete',
+          'family_contact_update', 'payment_record', 'payment_delete',
+          'complaint_reply', 'complaint_read', 'complaint_delete',
+          'reminder_dispatch', 'report_share', 'settings_update'
+        ]
+        && data.actionTitleAm is string && data.actionTitleAm.size() >= 1 && data.actionTitleAm.size() <= 160
+        && data.summaryAm is string && data.summaryAm.size() >= 1 && data.summaryAm.size() <= 600
+        && data.createdAt == request.time
+        && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 64
+        && (!('actorPhone' in data) || (data.actorPhone is string && data.actorPhone.size() <= 40))
+        && (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 160))
+        && (!('actorRoleLabel' in data) || (data.actorRoleLabel is string && data.actorRoleLabel.size() <= 100))
+        && (!('actorPermissions' in data) || (
+          data.actorPermissions is list
+          && data.actorPermissions.size() <= 20
+          && data.actorPermissions.hasOnly([
+            'manage_monthly_tracking', 'manage_generation_tracking',
+            'edit_member_contacts', 'register_new_members',
+            'view_dashboard', 'record_payments', 'manage_members', 'view_payment_lists',
+            'send_reminders', 'manage_complaints', 'manage_family_heads', 'manage_settings', 'manage_roles'
+          ])
+        ))
+        && (!('actionTitleEn' in data) || (data.actionTitleEn is string && data.actionTitleEn.size() <= 160))
+        && (!('summaryEn' in data) || (data.summaryEn is string && data.summaryEn.size() <= 600))
+        && (!('targetType' in data) || data.targetType in ['member', 'contribution', 'family', 'complaint', 'reminder', 'settings', 'system'])
+        && (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 128))
+        && (!('targetName' in data) || (data.targetName is string && data.targetName.size() <= 160))
+        && (!('details' in data) || (data.details is string && data.details.size() <= 1000));
+    }
+
     // Default deny all
     match /{document=**} {
       allow read, write: if false;
@@ -210,6 +258,18 @@ service cloud.firestore {
           'role', 'roleLabel', 'loginMethod', 'isOnline', 'lastSeen', 'updatedAt'
         ]);
       allow delete: if isMasterAdmin() && isValidId(presenceId);
+    }
+
+    // Delegated Role Holder Overall Activities Audit Log (strictly readable ONLY by Super Admin)
+    match /delegated_activities/{activityId} {
+      allow get: if isValidId(activityId) && isMasterAdmin();
+      allow list: if isMasterAdmin();
+      allow create: if isVerifiedOrPhoneAuthUser()
+        && isValidId(activityId)
+        && isValidDelegatedActivity(incoming())
+        && incoming().id == activityId;
+      allow update: if false;
+      allow delete: if isMasterAdmin() && isValidId(activityId);
     }
   }
 }

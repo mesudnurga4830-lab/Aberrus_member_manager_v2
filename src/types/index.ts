@@ -300,3 +300,41 @@ export interface UserPresenceRecord {
   lastSeenMs: number;
   updatedAt?: string;
 }
+
+export type DelegatedActivityCategory =
+  | 'member_register'
+  | 'member_contact_update'
+  | 'member_update'
+  | 'member_delete'
+  | 'family_contact_update'
+  | 'payment_record'
+  | 'payment_delete'
+  | 'complaint_reply'
+  | 'complaint_read'
+  | 'complaint_delete'
+  | 'reminder_dispatch'
+  | 'report_share'
+  | 'settings_update';
+
+export interface DelegatedActivityRecord {
+  id: string;
+  actorUid: string;
+  actorName: string;
+  actorPhone?: string;
+  actorEmail?: string;
+  actorRole: AppRoleType;
+  actorRoleLabel?: string;
+  actorPermissions?: PermissionKey[];
+  actionType: DelegatedActivityCategory;
+  actionTitleAm: string;
+  actionTitleEn?: string;
+  summaryAm: string;
+  summaryEn?: string;
+  targetType?: 'member' | 'contribution' | 'family' | 'complaint' | 'reminder' | 'settings' | 'system';
+  targetId?: string;
+  targetName?: string;
+  details?: string;
+  createdAtMs: number;
+  createdAtIso: string;
+}
+

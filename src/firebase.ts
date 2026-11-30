@@ -53,6 +53,9 @@ import {
   AppRoleType,
   LoginMethodType,
   UserPresenceRecord,
+  DelegatedActivityCategory,
+  DelegatedActivityRecord,
+  PermissionKey,
 } from './types';
 import { initialSettings, initialMembers } from './data/initialData';
 import { getMembers, saveMembers, addMembersBatch, addContributionsBatch, updateMember, isPendingStatus } from './utils/storage';
@@ -312,6 +315,7 @@ export const MASTER_RECEIPTS_COLLECTION = 'masterReceipts';
 export const ROLE_ASSIGNMENTS_COLLECTION = 'roleAssignments';
 export const ROLE_MANAGERS_COLLECTION = 'roleManagers';
 export const USER_PRESENCE_COLLECTION = 'user_presence';
+export const DELEGATED_ACTIVITIES_COLLECTION = 'delegated_activities';
 
 /**
  * 1. QUERY CODE USED FOR MEMBER LOGIN BY TOKEN OR ID OR PHONE
@@ -3413,5 +3417,167 @@ export function subscribeToUserPresence(
       logSnapshotError(err, OperationType.LIST, USER_PRESENCE_COLLECTION);
       if (onError) onError(err);
     }
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// DELEGATED ROLE HOLDERS OVERALL ACTIVITIES AUDIT LOG (delegated_activities)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const ALLOWED_ACTIVITY_PERMISSION_KEYS = new Set<PermissionKey>([
+  'manage_monthly_tracking',
+  'manage_generation_tracking',
+  'edit_member_contacts',
+  'register_new_members',
+  'view_dashboard',
+  'record_payments',
+  'manage_members',
+  'view_payment_lists',
+  'send_reminders',
+  'manage_complaints',
+  'manage_family_heads',
+  'manage_settings',
+  'manage_roles',
+]);
+
+export interface LogDelegatedActivityParams {
+  actorUid: string;
+  actorName: string;
+  actorPhone?: string;
+  actorEmail?: string;
+  actorRole: AppRoleType;
+  actorRoleLabel?: string;
+  actorPermissions?: PermissionKey[];
+  actionType: DelegatedActivityCategory;
+  actionTitleAm: string;
+  actionTitleEn?: string;
+  summaryAm: string;
+  summaryEn?: string;
+  targetType?: 'member' | 'contribution' | 'family' | 'complaint' | 'reminder' | 'settings' | 'system';
+  targetId?: string;
+  targetName?: string;
+  details?: string;
+}
+
+export async function logDelegatedActivity(params: LogDelegatedActivityParams): Promise<void> {
+  const currentUid = auth.currentUser?.uid;
+  if (!currentUid || !params.actorUid || currentUid !== params.actorUid) return;
+
+  const cleanUid = String(params.actorUid).trim().slice(0, 128);
+  if (!/^[a-zA-Z0-9_-]+$/.test(cleanUid)) return;
+
+  const activityId = `ACT_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const nowIso = new Date().toISOString();
+
+  const cleanName = String(params.actorName || 'ተወካይ').trim().slice(0, 120) || 'Delegated User';
+  const cleanTitleAm = String(params.actionTitleAm || 'እንቅስቃሴ').trim().slice(0, 160) || 'እንቅስቃሴ';
+  const cleanSummaryAm = String(params.summaryAm || cleanTitleAm).trim().slice(0, 600) || cleanTitleAm;
+
+  const payload: Record<string, any> = {
+    id: activityId,
+    actorUid: cleanUid,
+    actorName: cleanName,
+    actorRole: params.actorRole || 'secretary',
+    actionType: params.actionType,
+    actionTitleAm: cleanTitleAm,
+    summaryAm: cleanSummaryAm,
+    createdAt: serverTimestamp(),
+    createdAtIso: nowIso,
+  };
+
+  const cleanPhone = params.actorPhone ? String(params.actorPhone).trim().slice(0, 40) : '';
+  const cleanEmail = params.actorEmail ? String(params.actorEmail).trim().toLowerCase().slice(0, 160) : '';
+  const cleanRoleLabel = params.actorRoleLabel ? String(params.actorRoleLabel).trim().slice(0, 100) : '';
+  const cleanTitleEn = params.actionTitleEn ? String(params.actionTitleEn).trim().slice(0, 160) : '';
+  const cleanSummaryEn = params.summaryEn ? String(params.summaryEn).trim().slice(0, 600) : '';
+  const cleanTargetId = params.targetId ? String(params.targetId).trim().slice(0, 128) : '';
+  const cleanTargetName = params.targetName ? String(params.targetName).trim().slice(0, 160) : '';
+  const cleanDetails = params.details ? String(params.details).trim().slice(0, 1000) : '';
+
+  if (cleanPhone) payload.actorPhone = cleanPhone;
+  if (cleanEmail) payload.actorEmail = cleanEmail;
+  if (cleanRoleLabel) payload.actorRoleLabel = cleanRoleLabel;
+  if (Array.isArray(params.actorPermissions)) {
+    const validPerms = Array.from(
+      new Set(params.actorPermissions.filter((p) => ALLOWED_ACTIVITY_PERMISSION_KEYS.has(p)))
+    ).slice(0, 20);
+    if (validPerms.length > 0) {
+      payload.actorPermissions = validPerms;
+    }
+  }
+  if (cleanTitleEn) payload.actionTitleEn = cleanTitleEn;
+  if (cleanSummaryEn) payload.summaryEn = cleanSummaryEn;
+  if (params.targetType) payload.targetType = params.targetType;
+  if (cleanTargetId) payload.targetId = cleanTargetId;
+  if (cleanTargetName) payload.targetName = cleanTargetName;
+  if (cleanDetails) payload.details = cleanDetails;
+
+  const path = `${DELEGATED_ACTIVITIES_COLLECTION}/${activityId}`;
+  await safeClientFirestoreWrite(
+    () => setDoc(doc(db, DELEGATED_ACTIVITIES_COLLECTION, activityId), payload),
+    `logging delegated activity ${path}`
+  );
+}
+
+export function subscribeToDelegatedActivities(
+  onData: (activities: DelegatedActivityRecord[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  return onSnapshot(
+    collection(db, DELEGATED_ACTIVITIES_COLLECTION),
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list: DelegatedActivityRecord[] = snapshot.docs.map((d) => {
+        const raw = d.data() as any;
+        const createdAtMs =
+          resolveTimestampMs(raw.createdAt, raw.createdAtIso) ||
+          (snapshot.metadata.hasPendingWrites ? Date.now() : 0);
+        return {
+          id: String(raw.id || d.id),
+          actorUid: String(raw.actorUid || ''),
+          actorName: String(raw.actorName || 'ተወካይ'),
+          actorPhone: raw.actorPhone ? String(raw.actorPhone) : undefined,
+          actorEmail: raw.actorEmail ? String(raw.actorEmail) : undefined,
+          actorRole: (raw.actorRole || 'secretary') as AppRoleType,
+          actorRoleLabel: raw.actorRoleLabel ? String(raw.actorRoleLabel) : undefined,
+          actorPermissions: Array.isArray(raw.actorPermissions)
+            ? (raw.actorPermissions as PermissionKey[])
+            : undefined,
+          actionType: raw.actionType as DelegatedActivityCategory,
+          actionTitleAm: String(raw.actionTitleAm || ''),
+          actionTitleEn: raw.actionTitleEn ? String(raw.actionTitleEn) : undefined,
+          summaryAm: String(raw.summaryAm || ''),
+          summaryEn: raw.summaryEn ? String(raw.summaryEn) : undefined,
+          targetType: raw.targetType || undefined,
+          targetId: raw.targetId ? String(raw.targetId) : undefined,
+          targetName: raw.targetName ? String(raw.targetName) : undefined,
+          details: raw.details ? String(raw.details) : undefined,
+          createdAtMs,
+          createdAtIso: raw.createdAtIso
+            ? String(raw.createdAtIso)
+            : createdAtMs > 0
+            ? new Date(createdAtMs).toISOString()
+            : '',
+        };
+      });
+
+      list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onData(list);
+    },
+    (err) => {
+      logSnapshotError(err, OperationType.LIST, DELEGATED_ACTIVITIES_COLLECTION);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function deleteDelegatedActivityFromFirestore(activityId: string): Promise<void> {
+  if (!activityId) return;
+  const cleanId = String(activityId).trim();
+  if (!/^[a-zA-Z0-9_-]+$/.test(cleanId)) return;
+  const path = `${DELEGATED_ACTIVITIES_COLLECTION}/${cleanId}`;
+  await safeClientFirestoreWrite(
+    () => deleteDoc(doc(db, DELEGATED_ACTIVITIES_COLLECTION, cleanId)),
+    `deleting delegated activity ${path}`
   );
 }

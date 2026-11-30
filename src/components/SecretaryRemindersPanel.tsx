@@ -65,6 +65,16 @@ interface SecretaryRemindersPanelProps {
   allowedModes?: ('monthly' | 'generation')[];
   initialMode?: 'monthly' | 'generation';
   onDispatchTelegram?: (payload: TelegramDispatchPayload) => void;
+  onActivityLogged?: (entry: {
+    actionType: 'reminder_dispatch' | 'settings_update';
+    actionTitleAm: string;
+    actionTitleEn: string;
+    summaryAm: string;
+    targetType?: 'reminder' | 'settings';
+    targetId?: string;
+    targetName?: string;
+    details?: string;
+  }) => void;
 }
 
 interface ServerPreviewMember {
@@ -128,6 +138,7 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
   allowedModes,
   initialMode,
   onDispatchTelegram,
+  onActivityLogged,
 }) => {
   const effectiveAllowedModes: ('monthly' | 'generation')[] = useMemo(
     () => (allowedModes && allowedModes.length > 0 ? allowedModes : ['monthly', 'generation']),
@@ -537,6 +548,15 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
         },
       };
       await onUpdateSettings(updatedSettings);
+      onActivityLogged?.({
+        actionType: 'settings_update',
+        actionTitleAm: 'የማሳሰቢያ መርሐግብር እና መልእክት ተቀይሯል',
+        actionTitleEn: 'Updated reminder schedule',
+        summaryAm: `አውቶማቲክ የማሳሰቢያ መርሐግብር (${enableAutoReminders ? 'ንቁ' : 'ቆሟል'} · ቀን ${clampedDay}፣ ${reminderTime}) አስተካክለዋል`,
+        targetType: 'settings',
+        targetId: 'automationSettings',
+        targetName: 'የማሳሰቢያ መርሐግብር',
+      });
       setScheduleFeedback({
         type: 'success',
         text: `አውቶማቲክ የማሳሰቢያ መርሐግብር (ቀን ${clampedDay}፣ ${reminderTime}) በተሳካ ሁኔታ ተቀምጧል!`,
@@ -592,6 +612,23 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
         return;
       }
       setDispatchResult(data);
+      const sentCount = Number(data?.sentCount ?? 0);
+      const totalTargeted = Number(data?.totalTargeted ?? idsToSend.length);
+      onActivityLogged?.({
+        actionType: 'reminder_dispatch',
+        actionTitleAm:
+          reminderMode === 'generation'
+            ? 'የትውልድ መዋጮ ማሳሰቢያ ተልኳል'
+            : 'የወርሃዊ ክፍያ ማሳሰቢያ ተልኳል',
+        actionTitleEn: 'Dispatched payment reminders',
+        summaryAm: `${
+          reminderMode === 'generation' ? 'የትውልድ መዋጮ' : `የ${monthName} ${selectedYear}`
+        } ማሳሰቢያ ለ${totalTargeted} አባላት ተልኳል (በቦት የተላከ፡ ${sentCount})`,
+        targetType: 'reminder',
+        targetId: idsToSend.length === 1 ? idsToSend[0] : `${reminderMode}_${selectedYear}_${selectedMonth}`,
+        targetName: idsToSend.length === 1 ? idsToSend[0] : `${totalTargeted} አባላት`,
+        details: `አማራጭ፡ ${sendMode === 'report_only' ? 'ሪፖርት ብቻ' : sendMode === 'link_only' ? 'ሊንክ ብቻ' : 'ሁለቱንም'}`,
+      });
       await loadReminderLogs();
     } catch (err: any) {
       setDispatchError(
@@ -624,6 +661,15 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
         setScheduleFeedback({ type: 'success', text: data.message });
       } else {
         setDispatchResult(data);
+        onActivityLogged?.({
+          actionType: 'reminder_dispatch',
+          actionTitleAm: 'የመርሐግብር ማሳሰቢያ በእጅ ተጀምሯል',
+          actionTitleEn: 'Triggered scheduled reminders',
+          summaryAm: `የመርሐግብር የቴሌግራም ማሳሰቢያ (${Number(data?.sentCount ?? 0)} ተልኳል / ${Number(data?.totalTargeted ?? 0)} ተመርጠዋል) አስጀምረዋል`,
+          targetType: 'reminder',
+          targetId: 'scheduled_run',
+          targetName: `${Number(data?.totalTargeted ?? 0)} አባላት`,
+        });
       }
       await loadReminderLogs();
     } catch (err: any) {
@@ -1271,6 +1317,19 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
                             href={row.directTelegramUrl}
                             target="_blank"
                             rel="noopener noreferrer"
+                            onClick={() =>
+                              onActivityLogged?.({
+                                actionType: 'reminder_dispatch',
+                                actionTitleAm: 'ቀጥታ የቴሌግራም ማሳሰቢያ ሊንክ ተከፍቷል',
+                                actionTitleEn: 'Opened direct Telegram reminder link',
+                                summaryAm: `ለ${row.member.fullName} (${row.member.id}) የ${
+                                  reminderMode === 'generation' ? 'ትውልድ' : `${monthName} ${selectedYear}`
+                                } ማሳሰቢያ በቴሌግራም ከፍተዋል`,
+                                targetType: 'reminder',
+                                targetId: row.member.id,
+                                targetName: row.member.fullName,
+                              })
+                            }
                             className="px-2.5 py-1 rounded-lg bg-[#229ED9]/15 hover:bg-[#229ED9] text-[#0F2438] hover:text-white border border-[#229ED9]/40 text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors whitespace-nowrap"
                             title="በቴሌግራም መተግበሪያ በቀጥታ ላክ"
                           >

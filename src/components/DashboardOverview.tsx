@@ -4,7 +4,15 @@
  */
 
 import React from 'react';
-import { Member, Family, Contribution, SettingsRates, PermissionKey, UserPresenceRecord } from '../types';
+import {
+  Member,
+  Family,
+  Contribution,
+  SettingsRates,
+  PermissionKey,
+  UserPresenceRecord,
+  DelegatedActivityRecord,
+} from '../types';
 import { hasAppPermission } from '../utils/roles';
 import {
   getCurrentEthiopianDate,
@@ -23,6 +31,7 @@ import {
 } from '../utils/storage';
 import { DashboardComplaintsPanel } from './DashboardComplaintsPanel';
 import { OnlineUsersMonitor, isPresenceUserOnline } from './OnlineUsersMonitor';
+import { DelegatedActivitiesMonitor } from './DelegatedActivitiesMonitor';
 import {
   Wallet,
   Users,
@@ -53,6 +62,7 @@ import {
   Eye,
   Activity,
   BellRing,
+  ClipboardList,
 } from 'lucide-react';
 
 interface DashboardOverviewProps {
@@ -80,6 +90,18 @@ interface DashboardOverviewProps {
   presenceUsers?: UserPresenceRecord[];
   isPresenceLoading?: boolean;
   presenceError?: string | null;
+  delegatedActivities?: DelegatedActivityRecord[];
+  isActivitiesLoading?: boolean;
+  activitiesError?: string | null;
+  onComplaintActivityLogged?: (entry: {
+    actionType: 'complaint_reply' | 'complaint_read' | 'complaint_delete';
+    actionTitleAm: string;
+    actionTitleEn: string;
+    summaryAm: string;
+    targetId?: string;
+    targetName?: string;
+    details?: string;
+  }) => void;
 }
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
@@ -107,6 +129,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   presenceUsers = [],
   isPresenceLoading = false,
   presenceError = null,
+  delegatedActivities = [],
+  isActivitiesLoading = false,
+  activitiesError = null,
+  onComplaintActivityLogged,
 }) => {
   const can = (k: PermissionKey) =>
     !permissions ? true : hasAppPermission(permissions, k, isMasterAdmin);
@@ -466,6 +492,20 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 <span>ተጠቃሚዎች ክትትል</span>
                 <span className="px-1.5 py-0.2 rounded-full bg-[#155544] text-white font-mono text-[11px] tabular-nums">
                   {presenceUsers.filter((u) => isPresenceUserOnline(u, Date.now())).length}
+                </span>
+              </button>
+            )}
+            {isMasterAdmin && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('activities')}
+                className="px-4 py-2.5 rounded-lg bg-[#83257B] hover:bg-[#6d1d66] text-white font-extrabold text-xs transition-all shadow-sm cursor-pointer flex items-center gap-1.5 border border-white/20"
+                title="ሀላፊነት የተሰጣቸው አባላት የሚያደርጉትን አጠቃላይ እንቅስቃሴ ይመልከቱ"
+              >
+                <ClipboardList className="w-4 h-4 text-[#FFD700]" />
+                <span>አጠቃላይ እንቅስቃሴ</span>
+                <span className="px-1.5 py-0.2 rounded-full bg-white text-[#83257B] font-mono text-[11px] font-black tabular-nums">
+                  {delegatedActivities.length}
                 </span>
               </button>
             )}
@@ -1363,10 +1403,22 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         />
       )}
 
+      {/* Super Admin Exclusive Delegated Role Holders Overall Activities Section */}
+      {isMasterAdmin && (
+        <DelegatedActivitiesMonitor
+          activities={delegatedActivities}
+          isLoading={isActivitiesLoading}
+          error={activitiesError}
+          compact={true}
+          onOpenFullTab={() => onNavigateTab('activities')}
+        />
+      )}
+
       {/* Member Complaints Viewer & Reply Section */}
       {canManageComplaints && (
         <DashboardComplaintsPanel
           onNavigateToMember={onNavigateToMember}
+          onActivityLogged={onComplaintActivityLogged}
         />
       )}
     </div>

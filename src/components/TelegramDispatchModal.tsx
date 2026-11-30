@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Send,
@@ -38,6 +38,13 @@ interface TelegramDispatchModalProps {
   bothText?: string;
   defaultSendMode?: MemberSendMode;
   onClose: () => void;
+  onActionLogged?: (info: {
+    channel: string;
+    recipientName: string;
+    recipientRole: string;
+    phone: string;
+    sendMode: MemberSendMode;
+  }) => void;
 }
 
 export const TelegramDispatchModal: React.FC<TelegramDispatchModalProps> = ({
@@ -52,16 +59,33 @@ export const TelegramDispatchModal: React.FC<TelegramDispatchModalProps> = ({
   bothText,
   defaultSendMode = 'both',
   onClose,
+  onActionLogged,
 }) => {
   const hasSendModeOptions = Boolean(reportOnlyText !== undefined || linkOnlyText !== undefined);
   const [phoneNumber, setPhoneNumber] = useState(initialPhone || '');
   const [sendMode, setSendMode] = useState<MemberSendMode>(defaultSendMode);
   const [copiedText, setCopiedText] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const loggedChannelsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setSendMode(defaultSendMode);
-  }, [defaultSendMode, messageText]);
+    loggedChannelsRef.current.clear();
+  }, [defaultSendMode, messageText, recipientName]);
+
+  const recordChannelAction = (channel: string) => {
+    if (!onActionLogged) return;
+    const key = `${channel}_${sendMode}`;
+    if (loggedChannelsRef.current.has(key)) return;
+    loggedChannelsRef.current.add(key);
+    onActionLogged({
+      channel,
+      recipientName,
+      recipientRole,
+      phone: phoneNumber || initialPhone || '',
+      sendMode,
+    });
+  };
 
   const activeMessageText = hasSendModeOptions
     ? sendMode === 'report_only'
@@ -84,6 +108,7 @@ export const TelegramDispatchModal: React.FC<TelegramDispatchModalProps> = ({
   const handleCopyText = async () => {
     const ok = await copyToClipboardSafe(activeMessageText);
     if (ok) {
+      recordChannelAction('Copy Report Text');
       setCopiedText(true);
       setTimeout(() => setCopiedText(false), 2000);
     }
@@ -92,6 +117,7 @@ export const TelegramDispatchModal: React.FC<TelegramDispatchModalProps> = ({
   const handleCopyLink = async () => {
     const ok = await copyToClipboardSafe(directUrl);
     if (ok) {
+      recordChannelAction('Copy Portal Link');
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2000);
     }
@@ -243,6 +269,7 @@ export const TelegramDispatchModal: React.FC<TelegramDispatchModalProps> = ({
               href={tgPhoneUrl}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => recordChannelAction('Telegram Direct Phone')}
               className="w-full flex items-center justify-between p-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs transition-colors shadow-xs group cursor-pointer"
             >
               <div className="flex items-center gap-2.5">
@@ -262,6 +289,7 @@ export const TelegramDispatchModal: React.FC<TelegramDispatchModalProps> = ({
               href={shareTgUrl}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => recordChannelAction('Telegram Share')}
               className="w-full flex items-center justify-between p-3 rounded-xl bg-emerald-800 hover:bg-emerald-700 text-white font-bold text-xs transition-colors shadow-xs group cursor-pointer"
             >
               <div className="flex items-center gap-2.5">
@@ -279,6 +307,7 @@ export const TelegramDispatchModal: React.FC<TelegramDispatchModalProps> = ({
             {/* 3. Direct SMS */}
             <a
               href={smsUrl}
+              onClick={() => recordChannelAction('SMS')}
               className="w-full flex items-center justify-between p-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-emerald-950 font-bold text-xs transition-colors shadow-xs group cursor-pointer"
             >
               <div className="flex items-center gap-2.5">

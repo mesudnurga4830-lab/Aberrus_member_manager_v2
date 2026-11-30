@@ -30,6 +30,7 @@ import {
   UserCog,
   Activity,
   BellRing,
+  ClipboardList,
 } from 'lucide-react';
 import { AppRoleType, ComplaintRecord, PermissionKey, UserRole } from '../types';
 import { canSendPaymentReminders, getRoleDisplayLabel, hasAppPermission } from '../utils/roles';
@@ -191,6 +192,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         return isEn ? 'Role Management' : 'የሚና እና ፍቃድ አስተዳደር';
       case 'online_users':
         return isEn ? 'Online Users Monitor' : 'መስመር ላይ ያሉ ተጠቃሚዎች';
+      case 'activities':
+        return isEn ? 'Delegated Users Overall Activities' : 'የተወካዮች አጠቃላይ እንቅስቃሴ';
       default:
         return isEn ? 'Abarrus Unity' : 'የአበሩስ አንድነት ማህበር';
     }
@@ -207,6 +210,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'complaints', label: isEn ? 'Complaints' : 'ቅሬታዎች', icon: MessageSquareWarning },
     { id: 'roles', label: isEn ? 'Roles' : 'ሚናዎች', icon: UserCog },
     { id: 'online_users', label: isEn ? 'Online Users' : 'ተጠቃሚዎች ክትትል', icon: Activity },
+    { id: 'activities', label: isEn ? 'Activities' : 'አጠቃላይ እንቅስቃሴ', icon: ClipboardList },
   ];
 
   const resolvedRole =
@@ -232,6 +236,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   )
     .filter((item) => item.id !== 'roles' || isMasterAdmin)
     .filter((item) => item.id !== 'online_users' || isMasterAdmin)
+    .filter((item) => item.id !== 'activities' || isMasterAdmin)
     .filter((item) => item.id !== 'reminders' || hasRemindersAccess);
 
   const showNavLinks = userRole === 'admin' || visibleNavItems.length > 1;
