@@ -64,6 +64,8 @@ const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
 /**
  * Initialize Firestore with persistentLocalCache (Offline persistence & multi-tab auto-sync)
+ * Uses experimentalForceLongPolling: true so WebChannel streams never stall for 10s behind
+ * buffering proxies, VPNs, mobile networks, or sandboxed iframe environments.
  */
 function createPersistentFirestoreInstance(): Firestore {
   try {
@@ -73,6 +75,7 @@ function createPersistentFirestoreInstance(): Firestore {
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
+        experimentalForceLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId
     );
@@ -82,6 +85,7 @@ function createPersistentFirestoreInstance(): Firestore {
         app,
         {
           localCache: persistentLocalCache(),
+          experimentalForceLongPolling: true,
         },
         firebaseConfig.firestoreDatabaseId
       );
@@ -94,12 +98,29 @@ function createPersistentFirestoreInstance(): Firestore {
 
 export const db: Firestore = createPersistentFirestoreInstance();
 
-async function testConnection() {
+async function testConnection(isRetry = false): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    if (typeof window !== 'undefined' && !isRetry) {
+      window.addEventListener('online', () => {
+        void testConnection(true);
+      }, { once: true });
+    }
+    return;
+  }
+
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration (client is offline).');
+      if (!isRetry) {
+        setTimeout(() => {
+          void testConnection(true);
+        }, 2000);
+        return;
+      }
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        console.error('Please check your Firebase configuration (client is offline).');
+      }
     }
   }
 }
