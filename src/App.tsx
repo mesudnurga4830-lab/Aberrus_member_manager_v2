@@ -1378,7 +1378,13 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-neutral-100/70 text-neutral-900 font-sans selection:bg-emerald-800 selection:text-amber-200">
+    <div
+      className={`min-h-screen flex flex-col font-sans selection:bg-[#134736] selection:text-[#FBC58D] ${
+        !authFirebaseUser || isLoginPage
+          ? 'bg-[#FBF5E8] text-[#132A22]'
+          : 'bg-neutral-100/70 text-neutral-900'
+      }`}
+    >
       {/* Top Navigation */}
       <Navbar
         currentTab={currentTab}
