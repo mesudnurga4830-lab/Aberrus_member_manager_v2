@@ -41,7 +41,13 @@ import {
 } from './types';
 import {
   EffectiveAccess,
+  canEditMemberContacts,
+  canFullManageMembers,
+  canHandleComplaints,
+  canRegisterNewMembers,
   canSendPaymentReminders,
+  canTrackGeneration,
+  canTrackMonthly,
   getAllowedTabsForAccess,
   getDefaultLandingTab,
   getRoleDisplayLabel,
@@ -50,6 +56,7 @@ import {
 } from './utils/roles';
 import { Navbar } from './components/Navbar';
 import { DashboardOverview } from './components/DashboardOverview';
+import { DashboardComplaintsPanel } from './components/DashboardComplaintsPanel';
 import { MembersList } from './components/MembersList';
 import { FamilyTreeView } from './components/FamilyTreeView';
 import { ContributionsManager } from './components/ContributionsManager';
@@ -175,6 +182,53 @@ export default function App() {
     [effectiveAccess]
   );
 
+  const canViewDashboard = useMemo(
+    () => hasAppPermission(effectiveAccess.permissions, 'view_dashboard', effectiveAccess.isMasterAdmin),
+    [effectiveAccess]
+  );
+  const canRecordPayments = useMemo(
+    () => hasAppPermission(effectiveAccess.permissions, 'record_payments', effectiveAccess.isMasterAdmin),
+    [effectiveAccess]
+  );
+  const canTrackMonthlyFlag = useMemo(() => canTrackMonthly(effectiveAccess), [effectiveAccess]);
+  const canTrackGenerationFlag = useMemo(() => canTrackGeneration(effectiveAccess), [effectiveAccess]);
+  const canHandleComplaintsFlag = useMemo(() => canHandleComplaints(effectiveAccess), [effectiveAccess]);
+  const canEditContactsFlag = useMemo(() => canEditMemberContacts(effectiveAccess), [effectiveAccess]);
+  const canRegisterMembersFlag = useMemo(() => canRegisterNewMembers(effectiveAccess), [effectiveAccess]);
+  const canFullManageMembersFlag = useMemo(() => canFullManageMembers(effectiveAccess), [effectiveAccess]);
+  const canManageFamilyHeadsFlag = useMemo(
+    () => hasAppPermission(effectiveAccess.permissions, 'manage_family_heads', effectiveAccess.isMasterAdmin),
+    [effectiveAccess]
+  );
+  const canManageSettingsFlag = useMemo(
+    () => hasAppPermission(effectiveAccess.permissions, 'manage_settings', effectiveAccess.isMasterAdmin),
+    [effectiveAccess]
+  );
+
+  const unpaidAllowedModes = useMemo<('ወርሃዊ' | 'ትውልድ')[]>(() => {
+    const arr: ('ወርሃዊ' | 'ትውልድ')[] = [];
+    if (canTrackMonthlyFlag) arr.push('ወርሃዊ');
+    if (canTrackGenerationFlag) arr.push('ትውልድ');
+    return arr;
+  }, [canTrackMonthlyFlag, canTrackGenerationFlag]);
+
+  const reminderAllowedModes = useMemo<('monthly' | 'generation')[]>(() => {
+    const arr: ('monthly' | 'generation')[] = [];
+    if (canTrackMonthlyFlag) arr.push('monthly');
+    if (canTrackGenerationFlag) arr.push('generation');
+    return arr;
+  }, [canTrackMonthlyFlag, canTrackGenerationFlag]);
+
+  const familyHeadsAllowedScopes = useMemo<('monthly' | 'generation')[]>(() => {
+    if (effectiveAccess.isMasterAdmin || canManageFamilyHeadsFlag) {
+      return ['monthly', 'generation'];
+    }
+    const arr: ('monthly' | 'generation')[] = [];
+    if (canTrackMonthlyFlag) arr.push('monthly');
+    if (canTrackGenerationFlag) arr.push('generation');
+    return arr.length > 0 ? arr : ['monthly', 'generation'];
+  }, [effectiveAccess.isMasterAdmin, canManageFamilyHeadsFlag, canTrackMonthlyFlag, canTrackGenerationFlag]);
+
   const currentUserEmail = (authFirebaseUser?.email || '').trim();
   const currentUserName =
     effectiveAccess.isMasterAdmin
@@ -233,14 +287,17 @@ export default function App() {
   const [batchPaymentPayerId, setBatchPaymentPayerId] = useState<string | undefined>(undefined);
   const [paymentListInitialType, setPaymentListInitialType] = useState<'ወርሃዊ' | 'ትውልድ'>('ወርሃዊ');
   const [reminderInitialPeriod, setReminderInitialPeriod] = useState<{ month: number; year: number } | null>(null);
+  const [reminderInitialMode, setReminderInitialMode] = useState<'monthly' | 'generation'>('monthly');
 
   const handleOpenPaymentManager = (memberId?: string, mode: 'list' | 'add' = 'list') => {
+    if (!canRecordPayments) return;
     setPaymentManagerMemberId(memberId);
     setPaymentManagerMode(mode);
     setIsPaymentManagerOpen(true);
   };
 
   const handleOpenBatchPayment = (payerId?: string) => {
+    if (!canRecordPayments) return;
     setBatchPaymentPayerId(payerId);
     setIsBatchPaymentOpen(true);
   };
@@ -826,14 +883,21 @@ export default function App() {
     return () => {
       unsubComplaints();
     };
-  }, [isAuthChecking, authFirebaseUser, userRole]);
+  }, [
+    isAuthChecking,
+    authFirebaseUser,
+    userRole,
+    effectiveAccess.isMasterAdmin,
+    effectiveAccess.permissions,
+  ]);
 
   const handleJumpToAdminComplaints = (complaint?: ComplaintRecord) => {
+    if (!canHandleComplaintsFlag) return;
     if (complaint && complaint.id && complaint.isReadByAdmin !== true) {
       void markComplaintAsReadInFirestore(complaint.id);
     }
     setLiveComplaintToast(null);
-    setCurrentTab('dashboard');
+    setCurrentTab(canViewDashboard ? 'dashboard' : 'complaints');
     setIsLoginPage(false);
     setTimeout(() => {
       document.getElementById('admin-complaints-section')?.scrollIntoView({
@@ -909,6 +973,7 @@ export default function App() {
   };
 
   const handleOpenRecordPaymentForMember = (memberId: string) => {
+    if (!canRecordPayments) return;
     setRecordPaymentMemberId(memberId);
     setIsRecordPaymentOpen(true);
   };
@@ -1433,6 +1498,7 @@ export default function App() {
         }}
         onViewAllComplaints={() => handleJumpToAdminComplaints()}
         appRole={effectiveAccess.appRole}
+        roleLabel={effectiveAccess.assignment?.roleLabel}
         permissions={effectiveAccess.permissions}
         isMasterAdmin={effectiveAccess.isMasterAdmin}
         allowedTabs={allowedTabs}
@@ -1444,7 +1510,7 @@ export default function App() {
       />
 
       {/* Real-time Admin Floating Alert Banner when a Member submits a Complaint */}
-      {userRole === 'admin' && !isLoginPage && liveComplaintToast && (
+      {userRole === 'admin' && canHandleComplaintsFlag && !isLoginPage && liveComplaintToast && (
         <div
           role="alert"
           className="fixed top-20 right-3 sm:right-6 z-50 w-[calc(100%-1.5rem)] max-w-md bg-white rounded-2xl shadow-2xl border-2 border-amber-400 p-4 flex items-start gap-3 no-print animate-in fade-in slide-in-from-top-3"
@@ -1629,7 +1695,7 @@ export default function App() {
               }}
             />
           </ErrorBoundary>
-        ) : userRole === 'family_head' || currentTab === 'heads' ? (
+        ) : userRole === 'family_head' ? (
           <FamilyHeadPortal
             families={families}
             members={members}
@@ -1637,6 +1703,9 @@ export default function App() {
             settings={settings}
             selectedFamilyId={selectedHeadFamilyId}
             userRole={userRole}
+            canRecordPayments={false}
+            canRegisterMembers={false}
+            canEditFamilyContact={true}
             onSelectFamily={(id) => {
               setSelectedHeadFamilyId(id);
               localStorage.setItem('abarrus_active_head_family_id', id);
@@ -1649,9 +1718,38 @@ export default function App() {
             }}
             onDispatchTelegram={(payload) => setTelegramDispatchPayload(payload)}
           />
+        ) : currentTab === 'heads' &&
+          (effectiveAccess.isMasterAdmin ||
+            canManageFamilyHeadsFlag ||
+            canTrackMonthlyFlag ||
+            canTrackGenerationFlag) ? (
+          <FamilyHeadPortal
+            families={families}
+            members={members}
+            contributions={contributions}
+            settings={settings}
+            selectedFamilyId={selectedHeadFamilyId}
+            userRole={userRole}
+            allowedScopes={familyHeadsAllowedScopes}
+            canRecordPayments={canRecordPayments}
+            canRegisterMembers={canRegisterMembersFlag}
+            canEditFamilyContact={effectiveAccess.isMasterAdmin || canEditContactsFlag}
+            onSelectFamily={(id) => {
+              setSelectedHeadFamilyId(id);
+              localStorage.setItem('abarrus_active_head_family_id', id);
+            }}
+            onUpdateFamilyContact={handleUpdateFamilyContact}
+            onRecordPayment={(memberId) => handleOpenRecordPaymentForMember(memberId)}
+            onOpenAddMember={(familyId) => {
+              if (!canRegisterMembersFlag) return;
+              setAddMemberInitialFamilyId(familyId);
+              setIsAddMemberOpen(true);
+            }}
+            onDispatchTelegram={(payload) => setTelegramDispatchPayload(payload)}
+          />
         ) : (
           <>
-            {currentTab === 'dashboard' && (
+            {currentTab === 'dashboard' && canViewDashboard && (
               <DashboardOverview
                 members={members}
                 families={families}
@@ -1663,13 +1761,20 @@ export default function App() {
                 onApproveContribution={handleApproveContribution}
                 onRejectContribution={handleRejectContribution}
                 onOpenRecordPayment={() => {
+                  if (!canRecordPayments) return;
                   setRecordPaymentMemberId(undefined);
                   setIsRecordPaymentOpen(true);
                 }}
                 onOpenPaymentManager={handleOpenPaymentManager}
                 onOpenBatchPayment={handleOpenBatchPayment}
-                onOpenAddMember={() => setIsAddMemberOpen(true)}
-                onOpenBulkImport={() => setIsBulkImportOpen(true)}
+                onOpenAddMember={() => {
+                  if (!canRegisterMembersFlag) return;
+                  setIsAddMemberOpen(true);
+                }}
+                onOpenBulkImport={() => {
+                  if (!canFullManageMembersFlag) return;
+                  setIsBulkImportOpen(true);
+                }}
                 onOpenPrintReport={() => setIsPrintReportOpen(true)}
                 onNavigateTab={(tab) => {
                   if (!effectiveAccess.isMasterAdmin && !allowedTabs.includes(tab)) {
@@ -1701,57 +1806,80 @@ export default function App() {
               />
             )}
 
-            {currentTab === 'members' && (
-              <MembersList
-                members={members}
-                families={families}
-                contributions={contributions}
-                settings={settings}
-                isLoading={isMembersLoading}
-                isMasterAdmin={effectiveAccess.isMasterAdmin}
-                currentUserName={currentUserName}
-                currentUserEmail={currentUserEmail}
-                onOpenAddMember={() => setIsAddMemberOpen(true)}
-                onOpenBulkImport={() => setIsBulkImportOpen(true)}
-                onOpenQR={(m) => setActiveQRMember(m)}
-                onRecordPayment={(id) => handleOpenRecordPaymentForMember(id)}
-                onOpenPaymentManager={handleOpenPaymentManager}
-                onOpenBatchPayment={handleOpenBatchPayment}
-                onBulkWalletPaymentComplete={({ payerId, newWalletBalance, createdContributions }) => {
-                  updateMember(payerId, { walletBalance: newWalletBalance });
-                  if (createdContributions.length > 0) {
-                    createdContributions.forEach((c) => addContribution(c));
-                  }
-                  setMembers(getMembers());
-                  setContributions(getContributions());
-                }}
-                onDeleteMember={handleDeleteMember}
-                onUpdateMember={async (id, updates) => {
-                  const rawPhone = updates.phone || (updates as any).phoneNumber;
-                  if (rawPhone) {
-                    const cleanPhone = normalizePhoneNumber(rawPhone);
-                    updates.phone = cleanPhone;
-                    (updates as any).phoneNumber = cleanPhone;
-                  }
-                  const updated = updateMember(id, updates);
-                  setMembers(getMembers());
-                  setFamilies(getFamilies());
-                  setContributions(getContributions());
-                  if (updated) {
-                    try {
-                      await saveMemberToFirestore(updated);
-                    } catch (err) {
-                      console.warn('[Firestore] Error saving updated member:', err);
+            {currentTab === 'members' &&
+              (effectiveAccess.isMasterAdmin ||
+                canFullManageMembersFlag ||
+                canEditContactsFlag ||
+                canRegisterMembersFlag) && (
+                <MembersList
+                  members={members}
+                  families={families}
+                  contributions={contributions}
+                  settings={settings}
+                  isLoading={isMembersLoading}
+                  isMasterAdmin={effectiveAccess.isMasterAdmin}
+                  canRegisterMembers={canRegisterMembersFlag}
+                  canEditContacts={canEditContactsFlag}
+                  canFullManageMembers={canFullManageMembersFlag}
+                  canRecordPayments={canRecordPayments}
+                  currentUserName={currentUserName}
+                  currentUserEmail={currentUserEmail}
+                  onOpenAddMember={() => {
+                    if (!canRegisterMembersFlag) return;
+                    setIsAddMemberOpen(true);
+                  }}
+                  onOpenBulkImport={() => {
+                    if (!canFullManageMembersFlag) return;
+                    setIsBulkImportOpen(true);
+                  }}
+                  onOpenQR={(m) => setActiveQRMember(m)}
+                  onRecordPayment={(id) => handleOpenRecordPaymentForMember(id)}
+                  onOpenPaymentManager={handleOpenPaymentManager}
+                  onOpenBatchPayment={handleOpenBatchPayment}
+                  onBulkWalletPaymentComplete={({ payerId, newWalletBalance, createdContributions }) => {
+                    if (!canRecordPayments) return;
+                    updateMember(payerId, { walletBalance: newWalletBalance });
+                    if (createdContributions.length > 0) {
+                      createdContributions.forEach((c) => addContribution(c));
                     }
-                  }
-                }}
-                onToggleMonthlyStatus={handleToggleMonthlyStatus}
-                onToggleGenStatus={handleToggleGenStatus}
-                onDispatchTelegram={(payload) => setTelegramDispatchPayload(payload)}
-              />
-            )}
+                    setMembers(getMembers());
+                    setContributions(getContributions());
+                  }}
+                  onDeleteMember={handleDeleteMember}
+                  onUpdateMember={async (id, updates) => {
+                    if (!canFullManageMembersFlag && !canEditContactsFlag) return;
+                    const safeUpdates =
+                      !canFullManageMembersFlag && canEditContactsFlag
+                        ? {
+                            ...(updates.phone !== undefined ? { phone: updates.phone } : {}),
+                            ...(updates.telegram !== undefined ? { telegram: updates.telegram } : {}),
+                          }
+                        : updates;
+                    const rawPhone = safeUpdates.phone || (safeUpdates as any).phoneNumber;
+                    if (rawPhone) {
+                      const cleanPhone = normalizePhoneNumber(rawPhone);
+                      safeUpdates.phone = cleanPhone;
+                      (safeUpdates as any).phoneNumber = cleanPhone;
+                    }
+                    const updated = updateMember(id, safeUpdates);
+                    setMembers(getMembers());
+                    setFamilies(getFamilies());
+                    setContributions(getContributions());
+                    if (updated) {
+                      try {
+                        await saveMemberToFirestore(updated);
+                      } catch (err) {
+                        console.warn('[Firestore] Error saving updated member:', err);
+                      }
+                    }
+                  }}
+                  onToggleMonthlyStatus={handleToggleMonthlyStatus}
+                  onToggleGenStatus={handleToggleGenStatus}
+                  onDispatchTelegram={(payload) => setTelegramDispatchPayload(payload)}
+                />
+              )}
 
-            {currentTab === 'tree' && (
+            {currentTab === 'tree' && (effectiveAccess.isMasterAdmin || canFullManageMembersFlag) && (
               <FamilyTreeView
                 families={families}
                 members={members}
@@ -1763,7 +1891,7 @@ export default function App() {
               />
             )}
 
-            {currentTab === 'contributions' && (
+            {currentTab === 'contributions' && canRecordPayments && (
               <ContributionsManager
                 contributions={contributions}
                 members={members}
@@ -1785,18 +1913,37 @@ export default function App() {
               />
             )}
 
-            {currentTab === 'unpaid' && (
+            {currentTab === 'unpaid' && (canTrackMonthlyFlag || canTrackGenerationFlag) && (
               <UnpaidReport
                 members={members}
                 families={families}
                 contributions={contributions}
                 settings={settings}
-                initialContributionType={paymentListInitialType}
+                initialContributionType={
+                  unpaidAllowedModes.includes(paymentListInitialType)
+                    ? paymentListInitialType
+                    : unpaidAllowedModes[0] || 'ወርሃዊ'
+                }
+                allowedModes={unpaidAllowedModes}
+                canRecordPayments={canRecordPayments}
                 canSendReminders={hasReminderAccess}
-                onOpenReminders={(month, year) => {
+                onOpenReminders={(month, year, mode) => {
                   setReminderInitialPeriod({ month, year });
+                  if (mode === 'ትውልድ') {
+                    setReminderInitialMode('generation');
+                  } else if (mode === 'ወርሃዊ') {
+                    setReminderInitialMode('monthly');
+                  } else {
+                    setReminderInitialMode(reminderAllowedModes[0] || 'monthly');
+                  }
                   setCurrentTab('reminders');
                 }}
+                onOpenFamilyHeads={(scope) => {
+                  if (scope === 'generation' && !canTrackGenerationFlag) return;
+                  if (scope === 'monthly' && !canTrackMonthlyFlag) return;
+                  setCurrentTab('heads');
+                }}
+                onDispatchTelegram={(payload) => setTelegramDispatchPayload(payload)}
                 onRecordPayment={(id) => handleOpenRecordPaymentForMember(id)}
                 onOpenPaymentManager={handleOpenPaymentManager}
               />
@@ -1813,11 +1960,52 @@ export default function App() {
                   currentUserName={currentUserName}
                   initialMonth={reminderInitialPeriod?.month}
                   initialYear={reminderInitialPeriod?.year}
+                  allowedModes={reminderAllowedModes}
+                  initialMode={
+                    reminderAllowedModes.includes(reminderInitialMode)
+                      ? reminderInitialMode
+                      : reminderAllowedModes[0]
+                  }
+                  onDispatchTelegram={(payload) => setTelegramDispatchPayload(payload)}
                 />
               </ErrorBoundary>
             )}
 
-            {currentTab === 'leadership' && (
+            {currentTab === 'complaints' && canHandleComplaintsFlag && (
+              <ErrorBoundary fallbackTitle="የአባላት ቅሬታ ገጽ ስህተት (Complaints View Error)">
+                <div className="space-y-4">
+                  <div className="bg-gradient-to-r from-[#155544] via-[#1B5E20] to-[#517DA2] text-white p-5 rounded-2xl border-2 border-[#FFD700]/70 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <span className="inline-block px-2.5 py-0.5 rounded-md bg-white text-[#155544] text-[11px] font-extrabold mb-1.5">
+                        3. የአባላት ቅሬታ እና አቤቱታ ክፍል
+                      </span>
+                      <h2 className="text-lg font-extrabold text-white">
+                        ከአባላት የሚላኩ ቅሬታዎች እና አቤቱታዎች መከታተያ
+                      </h2>
+                      <p className="text-xs text-white/85">
+                        የአባላትን ቅሬታዎች ተከታትለው መልስ መስጠት ይችላሉ። (ከዚህ ክፍል ውጪ ያሉ ገጾች ተቆልፈዋል)
+                      </p>
+                    </div>
+                  </div>
+                  <DashboardComplaintsPanel
+                    onNavigateToMember={
+                      canViewDashboard || canFullManageMembersFlag
+                        ? (memId) => {
+                            const targetMember = members.find((m) => m.id === memId);
+                            if (targetMember) {
+                              setSelectedPortalMemberId(targetMember.id);
+                              setSelectedHeadFamilyId(targetMember.familyId);
+                              setCurrentTab('portal');
+                            }
+                          }
+                        : undefined
+                    }
+                  />
+                </div>
+              </ErrorBoundary>
+            )}
+
+            {currentTab === 'leadership' && canViewDashboard && (
               <LeadershipView
                 settings={settings}
                 members={members}
@@ -1825,6 +2013,7 @@ export default function App() {
                 contributions={contributions}
                 onUpdateSettings={handleSaveSettings}
                 onOpenRecordPayment={(id) => {
+                  if (!canRecordPayments) return;
                   if (id) {
                     handleOpenRecordPaymentForMember(id);
                   } else {
@@ -1845,7 +2034,7 @@ export default function App() {
               />
             )}
 
-            {currentTab === 'corrections' && (
+            {currentTab === 'corrections' && effectiveAccess.isMasterAdmin && (
               <DataCorrectionView
                 contributions={contributions}
                 members={members}
@@ -1865,26 +2054,21 @@ export default function App() {
               />
             )}
 
-            {currentTab === 'roles' &&
-              hasAppPermission(
-                effectiveAccess.permissions,
-                'manage_roles',
-                effectiveAccess.isMasterAdmin
-              ) && (
-                <ErrorBoundary fallbackTitle="የሚና አስተዳደር ገጽ ስህተት (Role Management Error)">
-                  <RoleManagementView
-                    members={members}
-                    currentUserEmail={authFirebaseUser?.email}
-                    currentUserName={
-                      authFirebaseUser?.displayName ||
-                      matchedAuthMemberRef.current?.fullName ||
-                      MASTER_ADMIN.name
-                    }
-                    isMasterAdmin={effectiveAccess.isMasterAdmin}
-                    lang={lang}
-                  />
-                </ErrorBoundary>
-              )}
+            {currentTab === 'roles' && effectiveAccess.isMasterAdmin && (
+              <ErrorBoundary fallbackTitle="የሚና አስተዳደር ገጽ ስህተት (Role Management Error)">
+                <RoleManagementView
+                  members={members}
+                  currentUserEmail={authFirebaseUser?.email}
+                  currentUserName={
+                    authFirebaseUser?.displayName ||
+                    matchedAuthMemberRef.current?.fullName ||
+                    MASTER_ADMIN.name
+                  }
+                  isMasterAdmin={effectiveAccess.isMasterAdmin}
+                  lang={lang}
+                />
+              </ErrorBoundary>
+            )}
 
             {currentTab === 'online_users' && effectiveAccess.isMasterAdmin && (
               <ErrorBoundary fallbackTitle="የተጠቃሚዎች ክትትል ገጽ ስህተት (Online Users Monitor Error)">
@@ -1964,7 +2148,7 @@ export default function App() {
       />
 
       {/* MODALS */}
-      {isRecordPaymentOpen && (
+      {isRecordPaymentOpen && canRecordPayments && (
         <RecordPaymentModal
           members={members}
           settings={settings}
@@ -1981,7 +2165,8 @@ export default function App() {
         />
       )}
 
-      {isAddMemberOpen && (
+      {isAddMemberOpen &&
+        (userRole === 'family_head' || canRegisterMembersFlag) && (
         <AddMemberModal
           families={families}
           settings={settings}
@@ -2016,12 +2201,7 @@ export default function App() {
         />
       )}
 
-      {isSettingsOpen &&
-        hasAppPermission(
-          effectiveAccess.permissions,
-          'manage_settings',
-          effectiveAccess.isMasterAdmin
-        ) && (
+      {isSettingsOpen && canManageSettingsFlag && (
         <SettingsModal
           settings={settings}
           members={members}
@@ -2032,7 +2212,8 @@ export default function App() {
         />
       )}
 
-      {isPrintReportOpen && (
+      {isPrintReportOpen &&
+        (canViewDashboard || canTrackMonthlyFlag || canTrackGenerationFlag || canRecordPayments) && (
         <PrintReportModal
           contributions={contributions}
           members={members}
@@ -2045,7 +2226,7 @@ export default function App() {
       )}
 
       {/* Admin Member Payment Manager Modal (Strict Ledger Management: View, Delete & Add) */}
-      {isPaymentManagerOpen && (
+      {isPaymentManagerOpen && canRecordPayments && (
         <AdminMemberPaymentManagerModal
           isOpen={isPaymentManagerOpen}
           onClose={() => setIsPaymentManagerOpen(false)}
@@ -2069,7 +2250,7 @@ export default function App() {
       )}
 
       {/* Batch Payment & Wallet Allocation Modal */}
-      {isBatchPaymentOpen && (
+      {isBatchPaymentOpen && canRecordPayments && (
         <BatchPaymentManagerModal
           isOpen={isBatchPaymentOpen}
           onClose={() => {

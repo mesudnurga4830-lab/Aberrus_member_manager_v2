@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Family, Member, Contribution, SettingsRates, GenerationNumber, UserRole } from '../types';
 import { ETHIOPIAN_MONTHS, getEthiopianMonthName, getCurrentEthiopianDate } from '../utils/ethiopianCalendar';
 import {
@@ -57,6 +57,10 @@ interface FamilyHeadPortalProps {
   settings: SettingsRates;
   selectedFamilyId: string;
   userRole?: UserRole;
+  allowedScopes?: ('monthly' | 'generation')[];
+  canRecordPayments?: boolean;
+  canRegisterMembers?: boolean;
+  canEditFamilyContact?: boolean;
   onSelectFamily: (id: string) => void;
   onUpdateFamilyContact: (familyId: string, phone: string, telegram: string) => void;
   onRecordPayment: (memberId: string) => void;
@@ -80,16 +84,33 @@ export const FamilyHeadPortal: React.FC<FamilyHeadPortalProps> = ({
   settings,
   selectedFamilyId,
   userRole = 'family_head',
+  allowedScopes,
+  canRecordPayments = false,
+  canRegisterMembers = false,
+  canEditFamilyContact = true,
   onSelectFamily,
   onUpdateFamilyContact,
   onRecordPayment,
   onOpenAddMember,
   onDispatchTelegram,
 }) => {
+  const showMonthlyScope = !allowedScopes || allowedScopes.length === 0 || allowedScopes.includes('monthly');
+  const showGenerationScope = !allowedScopes || allowedScopes.length === 0 || allowedScopes.includes('generation');
+
   const currentDate = getCurrentEthiopianDate();
-  const [activeSubTab, setActiveSubTab] = useState<FamilyHeadTab>('monthly-unpaid');
+  const [activeSubTab, setActiveSubTab] = useState<FamilyHeadTab>(() =>
+    !showMonthlyScope && showGenerationScope ? 'gen-unpaid' : 'monthly-unpaid'
+  );
   const [selectedMonth, setSelectedMonth] = useState<number>(currentDate.month || 11);
   const [selectedYear, setSelectedYear] = useState<number>(currentDate.year || 2018);
+
+  useEffect(() => {
+    if (!showMonthlyScope && showGenerationScope && (activeSubTab === 'monthly-paid' || activeSubTab === 'monthly-unpaid')) {
+      setActiveSubTab('gen-unpaid');
+    } else if (showMonthlyScope && !showGenerationScope && (activeSubTab === 'gen-paid' || activeSubTab === 'gen-unpaid')) {
+      setActiveSubTab('monthly-unpaid');
+    }
+  }, [showMonthlyScope, showGenerationScope, activeSubTab]);
 
   // Edit Head Contact Form state
   const [isEditingContact, setIsEditingContact] = useState(false);
@@ -167,6 +188,19 @@ export const FamilyHeadPortal: React.FC<FamilyHeadPortalProps> = ({
     .reduce((sum, c) => sum + getContributionPaidAmount(c), 0);
 
   const totalMonthlyArrears = Math.max(totalMonthlyExpected - totalMonthlyPaid, 0);
+
+  const genSummaryStats = familyMembers
+    .filter((m) => !m.isMinor && !m.isSpouse)
+    .reduce(
+      (acc, m) => {
+        const s = getMemberGenContributionStats(m, settings, contributions);
+        acc.expected += s.expectedAmount;
+        acc.paid += s.paidSoFar;
+        acc.remaining += s.remainingBalance;
+        return acc;
+      },
+      { expected: 0, paid: 0, remaining: 0 }
+    );
 
   // Start editing contact
   const handleStartEdit = () => {
@@ -301,24 +335,19 @@ export const FamilyHeadPortal: React.FC<FamilyHeadPortalProps> = ({
         ? `\n📆 <b>ሁሉም የተከፈሉ ወራት ማጠቃለያ (ጠቅላላ፡ ${allTimeFamilyMonthlyPaid.toLocaleString()} ብር)፦</b>\n${allPaidMonthsLines.join('\n')}\n`
         : '';
 
-    return `🏛️ <b>የአበሩስ አንድነት ማህበር</b>
-የመዋጮ ሪፖርት
-
-━━━━━━━━━━━━━━━
-👨‍👩‍👧‍👦 <b>ቤተሰብ፦</b> ${currentFamily.familyName}
-🔖 <b>ኮድ፦</b> ${currentFamily.id}
-👤 <b>ወኪል፦</b> ${currentFamily.headName}
-📅 <b>ወቅት፦</b> ${currentMonthName} ${selectedYear} ዓ.ም
-👥 <b>አባላት፦</b> ${currentFamMembers.length}
-
+    const monthlyBlockText = showMonthlyScope
+      ? `
 ━━━━━━━━━━━━━━━
 💰 <b>ወርሃዊ መዋጮ (${currentMonthName} ${selectedYear} ዓ.ም)</b>
 • በ${currentMonthName} የተከፈለ ጠቅላላ መጠን፦ ${fTotalPaid.toLocaleString()} ብር
 ✅ <b>የከፈሉ (${freshPaidIds.size})፦</b>
 ${paidMonthlyLines || '• እስካሁን የከፈለ የለም'}
 ${allMonthsBlock}
-${monthlyUnpaidSection}
+${monthlyUnpaidSection}`
+      : '';
 
+    const generationBlockText = showGenerationScope
+      ? `
 ━━━━━━━━━━━━━━━
 🏛️ <b>የትውልድ መዋጮ</b>
 • ጠቅላላ መሰብሰብ የነበረበት (Total Expected)፦ ${totalGenExpected.toLocaleString()} ብር
@@ -329,7 +358,18 @@ ${monthlyUnpaidSection}
 ${paidGenLines || '• እስካሁን የለም'}
 
 ❌ <b>ያልጨረሱ / ያልከፈሉ (${unpaidGenMembersList.length})</b>
-${unpaidGenGrouped || '• ሁሉም ከፍለዋል ✅'}
+${unpaidGenGrouped || '• ሁሉም ከፍለዋል ✅'}`
+      : '';
+
+    return `🏛️ <b>የአበሩስ አንድነት ማህበር</b>
+የመዋጮ ሪፖርት
+
+━━━━━━━━━━━━━━━
+👨‍👩‍👧‍👦 <b>ቤተሰብ፦</b> ${currentFamily.familyName}
+🔖 <b>ኮድ፦</b> ${currentFamily.id}
+👤 <b>ወኪል፦</b> ${currentFamily.headName}
+📅 <b>ወቅት፦</b> ${currentMonthName} ${selectedYear} ዓ.ም
+👥 <b>አባላት፦</b> ${currentFamMembers.length}${monthlyBlockText}${generationBlockText}
 
 ━━━━━━━━━━━━━━━
 💳 <b>የባንክ ሂሳብ</b>
@@ -418,96 +458,112 @@ ${unpaidGenGrouped || '• ሁሉም ከፍለዋል ✅'}
 
   return (
     <div className="space-y-6">
-      {/* 1. TOP SUMMARY CARD: Total Unpaid Monthly Contributions for the entire family with pulse animation */}
-      <div
-        className={`p-6 rounded-3xl border-2 transition-all shadow-md ${
-          totalMonthlyArrears > 0
-            ? 'bg-gradient-to-br from-[#83257B]/12 via-[#5A8FBB]/15 to-white border-[#83257B] ring-2 ring-[#83257B]/20'
-            : 'bg-gradient-to-br from-[#1DAB61]/15 via-[#5A8FBB]/15 to-white border-[#417E38]'
-        }`}
-      >
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              {totalMonthlyArrears > 0 ? (
-                <span className="relative flex h-3.5 w-3.5">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-red-600"></span>
-                </span>
-              ) : (
-                <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-              )}
-              <h3 className="text-sm font-extrabold uppercase tracking-wide text-[#155544]">
-                የቤተሰቡ አጠቃላይ ያልተከፈለ ወርሃዊ መዋጮ ማጠቃለያ (Family Unpaid Monthly Summary)
-              </h3>
-              {totalMonthlyArrears > 0 ? (
-                <span className="px-2.5 py-0.5 rounded-full bg-[#83257B] text-white text-[11px] font-extrabold animate-pulse">
-                  ⚠️ ክፍያ ይጠበቃል
-                </span>
-              ) : (
-                <span className="px-2.5 py-0.5 rounded-full bg-[#417E38] text-white text-[11px] font-extrabold">
-                  ✓ ሁሉም ተከፍሏል
-                </span>
-              )}
+      {/* 1. TOP SUMMARY CARD: Monthly or Generation Unpaid Summary according to allowedScopes */}
+      {(() => {
+        const isGenOnlySummary = !showMonthlyScope && showGenerationScope;
+        const summaryDueAmount = isGenOnlySummary ? genSummaryStats.remaining : totalMonthlyArrears;
+        const summaryUnpaidCount = isGenOnlySummary ? genUnpaidMembers.length : monthlyUnpaidMembers.length;
+        const summaryPaidCount = isGenOnlySummary ? genPaidMembers.length : monthlyPaidMembers.length;
+        const firstUnpaidId = isGenOnlySummary ? genUnpaidMembers[0]?.id : monthlyUnpaidMembers[0]?.id;
+
+        return (
+          <div
+            className={`p-6 rounded-3xl border-2 transition-all shadow-md ${
+              summaryDueAmount > 0
+                ? 'bg-gradient-to-br from-[#83257B]/12 via-[#5A8FBB]/15 to-white border-[#83257B] ring-2 ring-[#83257B]/20'
+                : 'bg-gradient-to-br from-[#1DAB61]/15 via-[#5A8FBB]/15 to-white border-[#417E38]'
+            }`}
+          >
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {summaryDueAmount > 0 ? (
+                    <span className="relative flex h-3.5 w-3.5">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-red-600"></span>
+                    </span>
+                  ) : (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                  )}
+                  <h3 className="text-sm font-extrabold uppercase tracking-wide text-[#155544]">
+                    {isGenOnlySummary
+                      ? 'የቤተሰቡ አጠቃላይ ቀሪ የትውልድ መዋጮ ማጠቃለያ (Family Generation Summary)'
+                      : 'የቤተሰቡ አጠቃላይ ያልተከፈለ ወርሃዊ መዋጮ ማጠቃለያ (Family Unpaid Monthly Summary)'}
+                  </h3>
+                  {summaryDueAmount > 0 ? (
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#83257B] text-white text-[11px] font-extrabold animate-pulse">
+                      ⚠️ ክፍያ ይጠበቃል
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#417E38] text-white text-[11px] font-extrabold">
+                      ✓ ሁሉም ተከፍሏል
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-baseline gap-3">
+                  <span
+                    className={`text-3xl sm:text-4xl font-extrabold font-mono tracking-tight tabular-nums ${
+                      summaryDueAmount > 0 ? 'text-[#83257B] animate-pulse' : 'text-[#155544]'
+                    }`}
+                  >
+                    {summaryDueAmount.toLocaleString()} ብር
+                  </span>
+                  <span className="text-xs font-extrabold text-neutral-900">
+                    ({summaryUnpaidCount} አባላት አልጨረሱም · {summaryPaidCount} አባላት ሙሉ ከፍለዋል)
+                  </span>
+                </div>
+
+                <p className="text-xs font-semibold text-neutral-900 leading-relaxed max-w-2xl">
+                  {summaryDueAmount > 0 ? (
+                    <span>
+                      {isGenOnlySummary
+                        ? `የ${currentFamily.familyName} ቤተሰብ ቀሪ የትውልድ መዋጮ እዳ ነው። እባክዎ በቀጥታ በ`
+                        : `የ${currentFamily.familyName} ቤተሰብ የ${currentMonthName} ${selectedYear} ዓ.ም ያልተከፈለ ቀሪ እዳ ነው። እባክዎ በቀጥታ በ`}
+                      <strong className="text-[#155544] font-extrabold mx-1">CBE ባንክ 1000778285146</strong>
+                      (Aida, Ibrahim and zebiba) ክፍያውን ፈጽመው የደረሰኝ ቁጥር ያስመዝግቡ።
+                    </span>
+                  ) : (
+                    <span className="text-[#155544] font-extrabold">
+                      {isGenOnlySummary
+                        ? `እንኳን ደስ አሎት! የ${currentFamily.familyName} ቤተሰብ አባላት የትውልድ መዋጮ በሙሉ ከፍለዋል።`
+                        : `እንኳን ደስ አሎት! የ${currentFamily.familyName} ቤተሰብ ሁሉም ${familyMembers.length} አባላት የ${currentMonthName} ${selectedYear} ዓ.ም ወርሃዊ መዋጮ በሙሉ በትክክል ከፍለዋል።`}
+                    </span>
+                  )}
+                </p>
+              </div>
+
+              {/* Quick CTA Buttons on Summary Card */}
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                {canRecordPayments && summaryDueAmount > 0 && firstUnpaidId && (
+                  <button
+                    onClick={() => onRecordPayment(firstUnpaidId)}
+                    className="px-4 py-2.5 rounded-xl bg-[#83257B] hover:bg-[#6E1D67] text-white font-extrabold text-xs shadow-sm flex items-center gap-2 transition-transform active:scale-95 cursor-pointer"
+                  >
+                    <CreditCard className="w-4 h-4" />
+                    <span>ያልተከፈለውን አሁን መዝግብ</span>
+                  </button>
+                )}
+                <button
+                  onClick={handleSendTelegramReport}
+                  className="px-3.5 py-2.5 rounded-xl bg-[#517DA2] hover:bg-[#155544] text-white font-extrabold text-xs transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5 text-amber-300" />
+                  <span>ሪፖርት በቴሌግራም ላክ</span>
+                </button>
+                <button
+                  onClick={handleDownloadPdf}
+                  className="px-3.5 py-2.5 rounded-xl bg-[#155544] hover:bg-[#417E38] text-white font-extrabold text-xs transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                  title="የቤተሰቡን ሪፖርት በPDF ቀይረህ ሴቭ አድርግ"
+                >
+                  <Download className="w-3.5 h-3.5 text-emerald-950" />
+                  <span>PDF አውርድ</span>
+                </button>
+              </div>
             </div>
-
-            <div className="flex flex-wrap items-baseline gap-3">
-              <span
-                className={`text-3xl sm:text-4xl font-extrabold font-mono tracking-tight tabular-nums ${
-                  totalMonthlyArrears > 0 ? 'text-[#83257B] animate-pulse' : 'text-[#155544]'
-                }`}
-              >
-                {totalMonthlyArrears.toLocaleString()} ብር
-              </span>
-              <span className="text-xs font-extrabold text-neutral-900">
-                ({monthlyUnpaidMembers.length} ከ {familyMembers.length} አባላት አልከፈሉም · {monthlyPaidMembers.length} አባላት ከፍለዋል)
-              </span>
-            </div>
-
-            <p className="text-xs font-semibold text-neutral-900 leading-relaxed max-w-2xl">
-              {totalMonthlyArrears > 0 ? (
-                <span>
-                  የ{currentFamily.familyName} ቤተሰብ የ{currentMonthName} {selectedYear} ዓ.ም ያልተከፈለ ቀሪ እዳ ነው። እባክዎ በቀጥታ በ
-                  <strong className="text-[#155544] font-extrabold mx-1">CBE ባንክ 1000778285146</strong>
-                  (Aida, Ibrahim and zebiba) ክፍያውን ፈጽመው የደረሰኝ ቁጥር ያስመዝግቡ።
-                </span>
-              ) : (
-                <span className="text-[#155544] font-extrabold">
-                  እንኳን ደስ አሎት! የ{currentFamily.familyName} ቤተሰብ ሁሉም {familyMembers.length} አባላት የ{currentMonthName} {selectedYear} ዓ.ም ወርሃዊ መዋጮ በሙሉ በትክክል ከፍለዋል።
-                </span>
-              )}
-            </p>
           </div>
-
-          {/* Quick CTA Buttons on Summary Card */}
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {totalMonthlyArrears > 0 && monthlyUnpaidMembers[0] && (
-              <button
-                onClick={() => onRecordPayment(monthlyUnpaidMembers[0].id)}
-                className="px-4 py-2.5 rounded-xl bg-[#83257B] hover:bg-[#6E1D67] text-white font-extrabold text-xs shadow-sm flex items-center gap-2 transition-transform active:scale-95 cursor-pointer"
-              >
-                <CreditCard className="w-4 h-4" />
-                <span>ያልተከፈለውን አሁን መዝግብ</span>
-              </button>
-            )}
-            <button
-              onClick={handleSendTelegramReport}
-              className="px-3.5 py-2.5 rounded-xl bg-[#517DA2] hover:bg-[#155544] text-white font-extrabold text-xs transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
-            >
-              <Send className="w-3.5 h-3.5 text-amber-300" />
-              <span>ሪፖርት በቴሌግራም ላክ</span>
-            </button>
-            <button
-              onClick={handleDownloadPdf}
-              className="px-3.5 py-2.5 rounded-xl bg-[#155544] hover:bg-[#417E38] text-white font-extrabold text-xs transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
-              title="የቤተሰቡን ሪፖርት በPDF ቀይረህ ሴቭ አድርግ"
-            >
-              <Download className="w-3.5 h-3.5 text-emerald-950" />
-              <span>PDF አውርድ</span>
-            </button>
-          </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* 2. VERIFIED FAMILY HEAD BADGE & SECURITY VERIFICATION */}
       <div className="bg-white p-5 rounded-2xl border-2 border-[#5A8FBB]/50 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -594,7 +650,7 @@ ${unpaidGenGrouped || '• ሁሉም ከፍለዋል ✅'}
             </select>
           </div>
 
-          {onOpenAddMember && (
+          {canRegisterMembers && onOpenAddMember && (
             <button
               onClick={() => onOpenAddMember(currentFamily.id)}
               className="px-3.5 py-2 rounded-xl bg-[#417E38] hover:bg-[#155544] text-white font-extrabold text-xs flex items-center gap-1.5 transition-all shadow-xs cursor-pointer hover:scale-[1.02]"
@@ -675,6 +731,8 @@ ${unpaidGenGrouped || '• ሁሉም ከፍለዋል ✅'}
             <button
               onClick={() => {
                 const payload = shareAppLinkToFamilyHead(currentFamily, members, contributions, settings, selectedMonth, selectedYear);
+                const scopedMessage =
+                  showMonthlyScope && showGenerationScope ? payload.text : composeTelegramReport();
                 recordTelegramLinkSent(currentFamily.id);
                 setDispatchedRecords(getTelegramDispatchedHeads());
                 try {
@@ -691,11 +749,12 @@ ${unpaidGenGrouped || '• ሁሉም ከፍለዋል ✅'}
                     role: `የ${currentFamily.familyName} ቤተሰብ ወኪል (${currentFamily.id})`,
                     phone: currentFamily.phone || '',
                     telegram: currentFamily.telegram || '',
-                    messageText: payload.text,
+                    messageText: scopedMessage,
                     directUrl: payload.directUrl,
                   });
                 } else {
-                  window.open(payload.url, '_blank');
+                  const shareTargetUrl = `https://t.me/share/url?url=${encodeURIComponent(payload.directUrl)}&text=${encodeURIComponent(scopedMessage)}`;
+                  window.open(shareTargetUrl, '_blank');
                 }
               }}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#417E38] hover:bg-[#155544] text-white font-extrabold text-xs transition-colors shadow-sm cursor-pointer"
@@ -735,19 +794,21 @@ ${unpaidGenGrouped || '• ሁሉም ከፍለዋል ✅'}
               <span>{copiedReport ? 'ተቀድቷል' : 'ሪፖርቱን ኮፒ አድርግ'}</span>
             </button>
 
-            <button
-              onClick={() => setIsEditingContact(!isEditingContact)}
-              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#83257B] hover:bg-[#6E1D67] text-white font-extrabold text-xs transition-colors cursor-pointer"
-              title="የቴሌግራም አካውንታቸው በስልክ ቁጥራቸው እንዲመዘገብ"
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-              <span>ቴሌግራም/ስልክ መዝግብ</span>
-            </button>
+            {canEditFamilyContact && (
+              <button
+                onClick={() => setIsEditingContact(!isEditingContact)}
+                className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#83257B] hover:bg-[#6E1D67] text-white font-extrabold text-xs transition-colors cursor-pointer"
+                title="የቴሌግራም አካውንታቸው በስልክ ቁጥራቸው እንዲመዘገብ"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>ቴሌግራም/ስልክ መዝግብ</span>
+              </button>
+            )}
           </div>
         </div>
 
         {/* Edit Contact inline form */}
-        {isEditingContact && (
+        {canEditFamilyContact && isEditingContact && (
           <form
             onSubmit={handleSaveContact}
             className="mt-6 pt-5 border-t border-white/25 bg-[#155544]/90 p-4 rounded-2xl animate-in fade-in"
@@ -820,124 +881,145 @@ ${unpaidGenGrouped || '• ሁሉም ከፍለዋል ✅'}
 
             {/* Quick KPI pills */}
             <div className="flex items-center gap-2 text-xs">
-              <span className="px-2.5 py-1 rounded-lg bg-[#1DAB61]/20 text-[#155544] font-extrabold border border-[#417E38]/40">
-                ወርሃዊ የተከፈለ፡ {totalMonthlyPaid.toLocaleString()} ብር
-              </span>
-              <span className="px-2.5 py-1 rounded-lg bg-[#83257B] text-white font-extrabold">
-                ቀሪ እዳ፡ {totalMonthlyArrears.toLocaleString()} ብር
-              </span>
+              {showMonthlyScope ? (
+                <>
+                  <span className="px-2.5 py-1 rounded-lg bg-[#1DAB61]/20 text-[#155544] font-extrabold border border-[#417E38]/40">
+                    ወርሃዊ የተከፈለ፡ {totalMonthlyPaid.toLocaleString()} ብር
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-[#83257B] text-white font-extrabold">
+                    ቀሪ እዳ፡ {totalMonthlyArrears.toLocaleString()} ብር
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="px-2.5 py-1 rounded-lg bg-[#1DAB61]/20 text-[#155544] font-extrabold border border-[#417E38]/40">
+                    የትውልድ የተከፈለ፡ {genSummaryStats.paid.toLocaleString()} ብር
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-[#83257B] text-white font-extrabold">
+                    ቀሪ፡ {genSummaryStats.remaining.toLocaleString()} ብር
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
-          {/* 4 Tab Buttons */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 mt-4">
-            {/* 1. የከፈሉ ዝርዝር */}
-            <button
-              onClick={() => setActiveSubTab('monthly-paid')}
-              className={`p-3 rounded-xl text-left border-2 transition-all cursor-pointer ${
-                activeSubTab === 'monthly-paid'
-                  ? 'bg-[#155544] text-white border-[#1DAB61] shadow-sm'
-                  : 'bg-[#1DAB61]/10 text-neutral-950 border-[#417E38]/40 hover:bg-[#1DAB61]/20'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold">1. ወርሃዊ የከፈሉ</span>
-                <CheckCircle2
-                  className={`w-4 h-4 ${activeSubTab === 'monthly-paid' ? 'text-amber-300' : 'text-emerald-600'}`}
-                />
-              </div>
-              <p
-                className={`text-xl font-extrabold font-mono mt-1 ${
-                  activeSubTab === 'monthly-paid' ? 'text-white' : 'text-[#155544]'
-                }`}
-              >
-                {monthlyPaidMembers.length} አባላት
-              </p>
-              <p className={`text-[11px] font-bold mt-0.5 ${activeSubTab === 'monthly-paid' ? 'text-white' : 'text-neutral-800'}`}>
-                የ{currentMonthName} ወር የከፈሉ
-              </p>
-            </button>
+          {/* 4 Tab Buttons (scoped by allowedScopes) */}
+          <div className={`grid grid-cols-2 ${showMonthlyScope && showGenerationScope ? 'md:grid-cols-4' : 'md:grid-cols-2'} gap-2.5 mt-4`}>
+            {showMonthlyScope && (
+              <>
+                {/* 1. የከፈሉ ዝርዝር */}
+                <button
+                  onClick={() => setActiveSubTab('monthly-paid')}
+                  className={`p-3 rounded-xl text-left border-2 transition-all cursor-pointer ${
+                    activeSubTab === 'monthly-paid'
+                      ? 'bg-[#155544] text-white border-[#1DAB61] shadow-sm'
+                      : 'bg-[#1DAB61]/10 text-neutral-950 border-[#417E38]/40 hover:bg-[#1DAB61]/20'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold">1. ወርሃዊ የከፈሉ</span>
+                    <CheckCircle2
+                      className={`w-4 h-4 ${activeSubTab === 'monthly-paid' ? 'text-amber-300' : 'text-emerald-600'}`}
+                    />
+                  </div>
+                  <p
+                    className={`text-xl font-extrabold font-mono mt-1 ${
+                      activeSubTab === 'monthly-paid' ? 'text-white' : 'text-[#155544]'
+                    }`}
+                  >
+                    {monthlyPaidMembers.length} አባላት
+                  </p>
+                  <p className={`text-[11px] font-bold mt-0.5 ${activeSubTab === 'monthly-paid' ? 'text-white' : 'text-neutral-800'}`}>
+                    የ{currentMonthName} ወር የከፈሉ
+                  </p>
+                </button>
 
-            {/* 2. ያልከፈሉ ዝርዝር */}
-            <button
-              onClick={() => setActiveSubTab('monthly-unpaid')}
-              className={`p-3 rounded-xl text-left border-2 transition-all cursor-pointer ${
-                activeSubTab === 'monthly-unpaid'
-                  ? 'bg-[#83257B] text-white border-[#83257B] shadow-sm'
-                  : 'bg-[#83257B]/10 text-neutral-950 border-[#83257B]/40 hover:bg-[#83257B]/20'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold">2. ወርሃዊ ያልከፈሉ</span>
-                <AlertTriangle
-                  className={`w-4 h-4 ${activeSubTab === 'monthly-unpaid' ? 'text-amber-300' : 'text-amber-600'}`}
-                />
-              </div>
-              <p
-                className={`text-xl font-extrabold font-mono mt-1 ${
-                  activeSubTab === 'monthly-unpaid' ? 'text-white' : 'text-[#83257B]'
-                }`}
-              >
-                {monthlyUnpaidMembers.length} አባላት
-              </p>
-              <p className={`text-[11px] font-bold mt-0.5 ${activeSubTab === 'monthly-unpaid' ? 'text-white' : 'text-neutral-800'}`}>
-                ቀነ-ገደብ (ቀን 5) ያለፈባቸው
-              </p>
-            </button>
+                {/* 2. ያልከፈሉ ዝርዝር */}
+                <button
+                  onClick={() => setActiveSubTab('monthly-unpaid')}
+                  className={`p-3 rounded-xl text-left border-2 transition-all cursor-pointer ${
+                    activeSubTab === 'monthly-unpaid'
+                      ? 'bg-[#83257B] text-white border-[#83257B] shadow-sm'
+                      : 'bg-[#83257B]/10 text-neutral-950 border-[#83257B]/40 hover:bg-[#83257B]/20'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold">2. ወርሃዊ ያልከፈሉ</span>
+                    <AlertTriangle
+                      className={`w-4 h-4 ${activeSubTab === 'monthly-unpaid' ? 'text-amber-300' : 'text-amber-600'}`}
+                    />
+                  </div>
+                  <p
+                    className={`text-xl font-extrabold font-mono mt-1 ${
+                      activeSubTab === 'monthly-unpaid' ? 'text-white' : 'text-[#83257B]'
+                    }`}
+                  >
+                    {monthlyUnpaidMembers.length} አባላት
+                  </p>
+                  <p className={`text-[11px] font-bold mt-0.5 ${activeSubTab === 'monthly-unpaid' ? 'text-white' : 'text-neutral-800'}`}>
+                    ቀነ-ገደብ (ቀን 5) ያለፈባቸው
+                  </p>
+                </button>
+              </>
+            )}
 
-            {/* 3. የትውልድ መዋጮ የከፈሉ */}
-            <button
-              onClick={() => setActiveSubTab('gen-paid')}
-              className={`p-3 rounded-xl text-left border-2 transition-all cursor-pointer ${
-                activeSubTab === 'gen-paid'
-                  ? 'bg-[#417E38] text-white border-[#1DAB61] shadow-sm'
-                  : 'bg-[#417E38]/10 text-neutral-950 border-[#417E38]/40 hover:bg-[#417E38]/20'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold">3. የትውልድ የከፈሉ</span>
-                <Award
-                  className={`w-4 h-4 ${activeSubTab === 'gen-paid' ? 'text-amber-300' : 'text-emerald-700'}`}
-                />
-              </div>
-              <p
-                className={`text-xl font-extrabold font-mono mt-1 ${
-                  activeSubTab === 'gen-paid' ? 'text-white' : 'text-[#417E38]'
-                }`}
-              >
-                {genPaidMembers.length} አባላት
-              </p>
-              <p className={`text-[11px] font-bold mt-0.5 ${activeSubTab === 'gen-paid' ? 'text-white' : 'text-neutral-800'}`}>
-                የትውልድ ቋሚ መዋጮ
-              </p>
-            </button>
+            {showGenerationScope && (
+              <>
+                {/* 3. የትውልድ መዋጮ የከፈሉ */}
+                <button
+                  onClick={() => setActiveSubTab('gen-paid')}
+                  className={`p-3 rounded-xl text-left border-2 transition-all cursor-pointer ${
+                    activeSubTab === 'gen-paid'
+                      ? 'bg-[#417E38] text-white border-[#1DAB61] shadow-sm'
+                      : 'bg-[#417E38]/10 text-neutral-950 border-[#417E38]/40 hover:bg-[#417E38]/20'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold">3. የትውልድ የከፈሉ</span>
+                    <Award
+                      className={`w-4 h-4 ${activeSubTab === 'gen-paid' ? 'text-amber-300' : 'text-emerald-700'}`}
+                    />
+                  </div>
+                  <p
+                    className={`text-xl font-extrabold font-mono mt-1 ${
+                      activeSubTab === 'gen-paid' ? 'text-white' : 'text-[#417E38]'
+                    }`}
+                  >
+                    {genPaidMembers.length} አባላት
+                  </p>
+                  <p className={`text-[11px] font-bold mt-0.5 ${activeSubTab === 'gen-paid' ? 'text-white' : 'text-neutral-800'}`}>
+                    የትውልድ ቋሚ መዋጮ
+                  </p>
+                </button>
 
-            {/* 4. የትውልድ መዋጮ ያልከፈሉ */}
-            <button
-              onClick={() => setActiveSubTab('gen-unpaid')}
-              className={`p-3 rounded-xl text-left border-2 transition-all cursor-pointer ${
-                activeSubTab === 'gen-unpaid'
-                  ? 'bg-[#517DA2] text-white border-[#5A8FBB] shadow-sm'
-                  : 'bg-[#5A8FBB]/15 text-neutral-950 border-[#5A8FBB]/50 hover:bg-[#5A8FBB]/25'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold">4. የትውልድ ያልከፈሉ</span>
-                <Clock
-                  className={`w-4 h-4 ${activeSubTab === 'gen-unpaid' ? 'text-amber-300' : 'text-neutral-600'}`}
-                />
-              </div>
-              <p
-                className={`text-xl font-extrabold font-mono mt-1 ${
-                  activeSubTab === 'gen-unpaid' ? 'text-white' : 'text-[#0F2438]'
-                }`}
-              >
-                {genUnpaidMembers.length} አባላት
-              </p>
-              <p className={`text-[11px] font-bold mt-0.5 ${activeSubTab === 'gen-unpaid' ? 'text-white' : 'text-neutral-800'}`}>
-                ቋሚ ክፍያ የቀራቸው
-              </p>
-            </button>
+                {/* 4. የትውልድ መዋጮ ያልከፈሉ */}
+                <button
+                  onClick={() => setActiveSubTab('gen-unpaid')}
+                  className={`p-3 rounded-xl text-left border-2 transition-all cursor-pointer ${
+                    activeSubTab === 'gen-unpaid'
+                      ? 'bg-[#517DA2] text-white border-[#5A8FBB] shadow-sm'
+                      : 'bg-[#5A8FBB]/15 text-neutral-950 border-[#5A8FBB]/50 hover:bg-[#5A8FBB]/25'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold">4. የትውልድ ያልከፈሉ</span>
+                    <Clock
+                      className={`w-4 h-4 ${activeSubTab === 'gen-unpaid' ? 'text-amber-300' : 'text-neutral-600'}`}
+                    />
+                  </div>
+                  <p
+                    className={`text-xl font-extrabold font-mono mt-1 ${
+                      activeSubTab === 'gen-unpaid' ? 'text-white' : 'text-[#0F2438]'
+                    }`}
+                  >
+                    {genUnpaidMembers.length} አባላት
+                  </p>
+                  <p className={`text-[11px] font-bold mt-0.5 ${activeSubTab === 'gen-unpaid' ? 'text-white' : 'text-neutral-800'}`}>
+                    ቋሚ ክፍያ የቀራቸው
+                  </p>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -1061,7 +1143,7 @@ ${unpaidGenGrouped || '• ሁሉም ከፍለዋል ✅'}
                               </span>
                             </td>
                             <td className="py-2.5 px-3 text-right">
-                              {userRole === 'admin' ? (
+                              {canRecordPayments ? (
                                 <button
                                   onClick={() => onRecordPayment(member.id)}
                                   className="px-2.5 py-1 rounded-lg bg-[#155544] hover:bg-[#417E38] text-white font-extrabold text-[11px] transition-colors cursor-pointer"
@@ -1202,12 +1284,18 @@ ${unpaidGenGrouped || '• ሁሉም ከፍለዋል ✅'}
                               </span>
                             </td>
                             <td className="py-2.5 px-3 text-right">
-                              <button
-                                onClick={() => onRecordPayment(member.id)}
-                                className="px-2.5 py-1 rounded-lg bg-[#155544] hover:bg-[#417E38] text-white font-extrabold text-[11px] transition-colors cursor-pointer"
-                              >
-                                ክፍያ መዝግብ
-                              </button>
+                              {canRecordPayments ? (
+                                <button
+                                  onClick={() => onRecordPayment(member.id)}
+                                  className="px-2.5 py-1 rounded-lg bg-[#155544] hover:bg-[#417E38] text-white font-extrabold text-[11px] transition-colors cursor-pointer"
+                                >
+                                  ክፍያ መዝግብ
+                                </button>
+                              ) : (
+                                <span className="text-[11px] font-bold text-[#517DA2]">
+                                  የክትትል እይታ (Read-only)
+                                </span>
+                              )}
                             </td>
                           </tr>
                         );

@@ -32,6 +32,7 @@ interface AdminEditMemberModalProps {
   contributions: Contribution[];
   settings: SettingsRates;
   isMasterAdmin?: boolean;
+  contactOnlyMode?: boolean;
   onUpdateMember: (id: string, updates: Partial<Member>) => void;
   onDeleteMember?: (id: string) => void;
   onToggleMonthlyStatus: (memberId: string, month: number, year: number, markPaid: boolean) => void;
@@ -46,6 +47,7 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
   contributions,
   settings,
   isMasterAdmin = false,
+  contactOnlyMode = false,
   onUpdateMember,
   onDeleteMember,
   onToggleMonthlyStatus,
@@ -116,28 +118,36 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim()) return;
+    if (!contactOnlyMode && !fullName.trim()) return;
 
     const cleanPhone = phone.trim() ? normalizePhoneNumber(phone.trim()) : '';
 
-    // 1. Update Member Details
-    onUpdateMember(member.id, {
-      fullName: fullName.trim(),
-      phone: cleanPhone || phone.trim(),
-      telegram: telegram.trim(),
-      generation,
-      isHead,
-      notes: notes.trim(),
-    });
+    if (contactOnlyMode) {
+      // Strictly update ONLY phone & telegram
+      onUpdateMember(member.id, {
+        phone: cleanPhone || phone.trim(),
+        telegram: telegram.trim(),
+      });
+    } else {
+      // 1. Update Member Details
+      onUpdateMember(member.id, {
+        fullName: fullName.trim(),
+        phone: cleanPhone || phone.trim(),
+        telegram: telegram.trim(),
+        generation,
+        isHead,
+        notes: notes.trim(),
+      });
 
-    // 2. Update Monthly Status if toggled (non-Master-Admin cannot unmark Paid)
-    if (monthlyPaid !== isCurrentlyMonthlyPaid && (isMasterAdmin || !isCurrentlyMonthlyPaid)) {
-      onToggleMonthlyStatus(member.id, currentMonth, currentYear, monthlyPaid);
-    }
+      // 2. Update Monthly Status if toggled (non-Master-Admin cannot unmark Paid)
+      if (monthlyPaid !== isCurrentlyMonthlyPaid && (isMasterAdmin || !isCurrentlyMonthlyPaid)) {
+        onToggleMonthlyStatus(member.id, currentMonth, currentYear, monthlyPaid);
+      }
 
-    // 3. Update Generation Status if toggled (non-Master-Admin cannot unmark Paid)
-    if (genPaid !== isCurrentlyGenPaid && (isMasterAdmin || !isCurrentlyGenPaid)) {
-      onToggleGenStatus(member.id, genPaid);
+      // 3. Update Generation Status if toggled (non-Master-Admin cannot unmark Paid)
+      if (genPaid !== isCurrentlyGenPaid && (isMasterAdmin || !isCurrentlyGenPaid)) {
+        onToggleGenStatus(member.id, genPaid);
+      }
     }
 
     try {
@@ -168,12 +178,18 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
-                  {isMasterAdmin ? 'ዋና አስተዳዳሪ (Master Admin)' : 'አመራር / አስተካካይ'}
+                  {isMasterAdmin
+                    ? 'ዋና አስተዳዳሪ (Master Admin)'
+                    : contactOnlyMode
+                    ? 'የስልክ እና ቴሌግራም አስተካካይ'
+                    : 'አመራር / አስተካካይ'}
                 </span>
                 <span className="text-xs font-mono text-neutral-400">{member.id}</span>
               </div>
               <h3 className="text-base font-extrabold text-neutral-900 mt-0.5">
-                የአባል መረጃ እና የክፍያ ሁኔታ ማስተካከያ
+                {contactOnlyMode
+                  ? 'የአባል ስልክ እና ቴሌግራም አካውንት ማስተካከያ'
+                  : 'የአባል መረጃ እና የክፍያ ሁኔታ ማስተካከያ'}
               </h3>
             </div>
           </div>
@@ -192,27 +208,38 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
             </div>
             <h4 className="text-lg font-bold text-neutral-900">ለውጦቹ በስኬት ተቀምጠዋል!</h4>
             <p className="text-xs text-neutral-500">
-              የ{fullName} ስም፣ ስልክ፣ ቴሌግራም እና የክፍያ ሁኔታዎች ተመዝግበዋል።
+              {contactOnlyMode
+                ? `የ${member.fullName} ስልክ ቁጥር እና ቴሌግራም አካውንት በተሳካ ሁኔታ ተዘምኗል።`
+                : `የ${fullName} ስም፣ ስልክ፣ ቴሌግራም እና የክፍያ ሁኔታዎች ተመዝግበዋል።`}
             </p>
           </div>
         ) : (
           <form onSubmit={handleSave} className="p-6 space-y-5">
-            {/* 1. Full Name */}
-            <div>
-              <label className="block text-xs font-bold text-neutral-700 mb-1.5">
-                ሙሉ ስም (Full Name) <span className="text-red-500">*</span>
-              </label>
-              <div className="relative">
-                <input
-                  type="text"
-                  required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="የአባሉ ሙሉ ስም"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm font-semibold text-neutral-900 focus:ring-2 focus:ring-emerald-700/30 focus:border-emerald-700 transition-all"
-                />
+            {contactOnlyMode ? (
+              <div className="p-3.5 rounded-2xl bg-[#5A8FBB]/10 border border-[#517DA2]/35 space-y-1">
+                <p className="text-xs font-extrabold text-neutral-950">{member.fullName}</p>
+                <p className="text-[11px] font-semibold text-neutral-700">
+                  <span className="font-mono text-[#155544] font-bold">{member.id}</span> ·{' '}
+                  {member.familyName} ({member.familyId})
+                </p>
               </div>
-            </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1.5">
+                  ሙሉ ስም (Full Name) <span className="text-red-500">*</span>
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="የአባሉ ሙሉ ስም"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm font-semibold text-neutral-900 focus:ring-2 focus:ring-emerald-700/30 focus:border-emerald-700 transition-all"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* 2. Phone & Telegram in 2 columns */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -255,7 +282,9 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
               </div>
             </div>
 
-            {/* 3. Generation & Head status */}
+            {/* 3. Generation & Head status (Hidden in contactOnlyMode) */}
+            {!contactOnlyMode && (
+            <>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-neutral-700 mb-1.5">
@@ -423,10 +452,12 @@ export const AdminEditMemberModal: React.FC<AdminEditMemberModalProps> = ({
                 className="w-full px-3.5 py-2 rounded-xl border border-neutral-300 text-xs text-neutral-900 focus:ring-2 focus:ring-emerald-700/30"
               />
             </div>
+            </>
+            )}
 
             {/* Footer Buttons */}
             <div className="pt-3 border-t border-neutral-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-              {onDeleteMember ? (
+              {onDeleteMember && !contactOnlyMode ? (
                 confirmDelete ? (
                   <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-xl p-1.5">
                     <span className="text-[11px] font-bold text-red-700 px-1">እርግጠኛ ነዎት?</span>

@@ -61,6 +61,10 @@ interface MembersListProps {
   settings: SettingsRates;
   isLoading?: boolean;
   isMasterAdmin?: boolean;
+  canRegisterMembers?: boolean;
+  canEditContacts?: boolean;
+  canFullManageMembers?: boolean;
+  canRecordPayments?: boolean;
   currentUserName?: string;
   currentUserEmail?: string;
   onOpenAddMember: () => void;
@@ -120,6 +124,10 @@ export const MembersList: React.FC<MembersListProps> = ({
   settings,
   isLoading = false,
   isMasterAdmin = false,
+  canRegisterMembers = false,
+  canEditContacts = false,
+  canFullManageMembers = false,
+  canRecordPayments = false,
   currentUserName,
   currentUserEmail,
   onOpenAddMember,
@@ -135,6 +143,15 @@ export const MembersList: React.FC<MembersListProps> = ({
   onToggleGenStatus,
   onDispatchTelegram,
 }) => {
+  const allowAddMember = Boolean(isMasterAdmin || canFullManageMembers || canRegisterMembers);
+  const allowEditAny = Boolean(isMasterAdmin || canFullManageMembers || canEditContacts);
+  const contactOnlyEdit = Boolean(!isMasterAdmin && !canFullManageMembers && canEditContacts);
+  const allowDelete = Boolean(isMasterAdmin || canFullManageMembers);
+  const showFinancialControls = Boolean(isMasterAdmin || canFullManageMembers || canRecordPayments);
+  const showActionsColumn = Boolean(allowEditAny || showFinancialControls || allowDelete);
+  const tableColCount =
+    6 + (showFinancialControls ? 4 : 0) + (showActionsColumn ? 1 : 0);
+
   const currentDate = getCurrentEthiopianDate();
   const [activeMonth, setActiveMonth] = useState<number>(currentDate.month || 11);
   const [activeYear, setActiveYear] = useState<number>(currentDate.year || 2018);
@@ -369,7 +386,7 @@ export const MembersList: React.FC<MembersListProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          {onOpenBulkImport && (
+          {onOpenBulkImport && (isMasterAdmin || canFullManageMembers) && (
             <button
               type="button"
               onClick={onOpenBulkImport}
@@ -380,7 +397,7 @@ export const MembersList: React.FC<MembersListProps> = ({
               <span>ፋይል አስመጣ (Bulk Import)</span>
             </button>
           )}
-          {onOpenPaymentManager && (
+          {onOpenPaymentManager && showFinancialControls && (
             <button
               type="button"
               onClick={() => onOpenPaymentManager(undefined, 'list')}
@@ -391,13 +408,15 @@ export const MembersList: React.FC<MembersListProps> = ({
               <span>የክፍያዎች መዝገብ</span>
             </button>
           )}
-          <button
-            onClick={onOpenAddMember}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#155544] hover:bg-[#417E38] text-white font-extrabold text-xs transition-colors shadow-sm cursor-pointer border border-[#1DAB61]/50 whitespace-nowrap shrink-0"
-          >
-            <UserPlus className="w-4 h-4 text-amber-300" />
-            <span>አዲስ አባል መዝግብ (Add Member)</span>
-          </button>
+          {allowAddMember && (
+            <button
+              onClick={onOpenAddMember}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#155544] hover:bg-[#417E38] text-white font-extrabold text-xs transition-colors shadow-sm cursor-pointer border border-[#1DAB61]/50 whitespace-nowrap shrink-0"
+            >
+              <UserPlus className="w-4 h-4 text-amber-300" />
+              <span>አዲስ አባል መዝግብ (Add Member)</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -706,6 +725,7 @@ export const MembersList: React.FC<MembersListProps> = ({
       </div>
 
       {/* Bulk Selection & Pay Selected Toolbar Above Table */}
+      {showFinancialControls && (
       <div className="bg-white p-3.5 sm:p-4 rounded-2xl border-2 border-[#417E38]/40 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           {/* Active Month Selector for Paid / Unpaid Status Column */}
@@ -787,6 +807,7 @@ export const MembersList: React.FC<MembersListProps> = ({
           </button>
         </div>
       </div>
+      )}
 
       {/* Table View */}
       <div className="bg-white rounded-2xl border-2 border-[#5A8FBB]/45 overflow-hidden shadow-xs">
@@ -794,35 +815,45 @@ export const MembersList: React.FC<MembersListProps> = ({
           <table className="w-full text-left text-xs">
             <thead className="bg-[#155544] text-white font-extrabold border-b-2 border-[#417E38]">
               <tr>
-                <th className="py-3.5 px-3 w-10 text-center">
-                  <input
-                    ref={selectAllCheckboxRef}
-                    type="checkbox"
-                    checked={allFilteredSelected}
-                    onChange={handleToggleSelectAllFiltered}
-                    aria-label="ሁሉንም ምረጥ (Select All)"
-                    title="ሁሉንም የሚታዩ አባላት ምረጥ / አንሳ"
-                    className="w-4 h-4 rounded border-white/60 accent-[#1DAB61] cursor-pointer"
-                  />
-                </th>
+                {showFinancialControls && (
+                  <th className="py-3.5 px-3 w-10 text-center">
+                    <input
+                      ref={selectAllCheckboxRef}
+                      type="checkbox"
+                      checked={allFilteredSelected}
+                      onChange={handleToggleSelectAllFiltered}
+                      aria-label="ሁሉንም ምረጥ (Select All)"
+                      title="ሁሉንም የሚታዩ አባላት ምረጥ / አንሳ"
+                      className="w-4 h-4 rounded border-white/60 accent-[#1DAB61] cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="py-3.5 px-3">የአባላት ID</th>
                 <th className="py-3.5 px-3">FullName (ሙሉ ስም)</th>
                 <th className="py-3.5 px-2">ትውልድ</th>
                 <th className="py-3.5 px-3">Family (ቤተሰብ)</th>
                 <th className="py-3.5 px-3">Phone (ስልክ ቁጥር)</th>
                 <th className="py-3.5 px-3">Telegram Account</th>
-                <th className="py-3.5 px-3 text-center">
-                  የወሩ ሁኔታ ({activeMonthName} {activeYear})
-                </th>
-                <th className="py-3.5 px-3 text-center">የትውልድ መዋጮ (ሁኔታ & ቀሪ)</th>
-                <th className="py-3.5 px-2 text-center">QR & ሊንክ</th>
-                <th className="py-3.5 px-3 text-right">የአድሚን ኤዲት & ክፍያ</th>
+                {showFinancialControls && (
+                  <>
+                    <th className="py-3.5 px-3 text-center">
+                      የወሩ ሁኔታ ({activeMonthName} {activeYear})
+                    </th>
+                    <th className="py-3.5 px-3 text-center">የትውልድ መዋጮ (ሁኔታ & ቀሪ)</th>
+                    <th className="py-3.5 px-2 text-center">QR & ሊንክ</th>
+                  </>
+                )}
+                {showActionsColumn && (
+                  <th className="py-3.5 px-3 text-right">
+                    {contactOnlyEdit ? 'ስልክ / ቴሌግራም ማስተካከያ' : 'የአድሚን ኤዲት & ክፍያ'}
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-100">
               {isLoading && filteredMembers.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="py-16 px-4 text-center">
+                  <td colSpan={tableColCount} className="py-16 px-4 text-center">
                     <div className="max-w-md mx-auto flex flex-col items-center justify-center space-y-3">
                       <div className="relative w-12 h-12 flex items-center justify-center">
                         <div className="w-12 h-12 border-4 border-emerald-200 border-t-[#1B5E20] rounded-full animate-spin" />
@@ -839,7 +870,7 @@ export const MembersList: React.FC<MembersListProps> = ({
                 </tr>
               ) : filteredMembers.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="py-12 px-4 text-center">
+                  <td colSpan={tableColCount} className="py-12 px-4 text-center">
                     <div className="max-w-md mx-auto space-y-3">
                       <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center mx-auto border border-amber-200">
                         <Search className="w-6 h-6" />
@@ -893,15 +924,17 @@ export const MembersList: React.FC<MembersListProps> = ({
                       }`}
                     >
                       {/* Selection Checkbox */}
-                      <td className="py-3 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => handleToggleMemberSelect(member.id)}
-                          aria-label={`${member.fullName} ምረጥ`}
-                          className="w-4 h-4 rounded border-[#517DA2] accent-[#155544] cursor-pointer"
-                        />
-                      </td>
+                      {showFinancialControls && (
+                        <td className="py-3 px-3 text-center">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => handleToggleMemberSelect(member.id)}
+                            aria-label={`${member.fullName} ምረጥ`}
+                            className="w-4 h-4 rounded border-[#517DA2] accent-[#155544] cursor-pointer"
+                          />
+                        </td>
+                      )}
 
                       {/* Member ID */}
                       <td className="py-3 px-3 font-mono font-extrabold text-[#155544] tabular-nums">
@@ -1007,7 +1040,9 @@ export const MembersList: React.FC<MembersListProps> = ({
                         )}
                       </td>
 
-                      {/* Monthly Payment Status Badge (Paid / Pending / Unpaid) for Active Month */}
+                      {/* Monthly Payment Status Badge, Generation Contribution, QR & Telegram */}
+                      {showFinancialControls && (
+                      <>
                       <td className="py-3 px-3 text-center">
                         {member.isMinor ? (
                           <span className="inline-block px-2.5 py-1 rounded-full bg-[#5A8FBB]/20 text-[#0F2438] font-extrabold text-[10px] border border-[#517DA2]/50">
@@ -1159,19 +1194,28 @@ export const MembersList: React.FC<MembersListProps> = ({
                           </button>
                         </div>
                       </td>
+                      </>
+                      )}
 
-                      {/* Actions: Edit Member (Admin), Payment & Delete */}
+                      {/* Actions: Edit Member / Contact-only, Payment & Delete */}
+                      {showActionsColumn && (
                       <td className="py-3 px-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() => setAdminEditingMember(member)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#155544] hover:bg-[#417E38] text-white font-extrabold text-[11px] transition-colors shadow-2xs cursor-pointer whitespace-nowrap"
-                            title="የአባሉን ስም፣ ስልክ፣ ቴሌግራም እና የከፈለ/ያልከፈለ ሁኔታ አስተካክል (Admin Edit)"
-                          >
-                            <Edit2 className="w-3 h-3" />
-                            <span>አስተካክል</span>
-                          </button>
-                          {onOpenPaymentManager && (
+                          {allowEditAny && (
+                            <button
+                              onClick={() => setAdminEditingMember(member)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#155544] hover:bg-[#417E38] text-white font-extrabold text-[11px] transition-colors shadow-2xs cursor-pointer whitespace-nowrap"
+                              title={
+                                contactOnlyEdit
+                                  ? 'የአባሉን ስልክ ቁጥር እና ቴሌግራም አካውንት አስተካክል'
+                                  : 'የአባሉን ስም፣ ስልክ፣ ቴሌግራም እና የከፈለ/ያልከፈለ ሁኔታ አስተካክል (Admin Edit)'
+                              }
+                            >
+                              <Edit2 className="w-3 h-3" />
+                              <span>{contactOnlyEdit ? 'ስልክ/ቴሌግራም አስተካክል' : 'አስተካክል'}</span>
+                            </button>
+                          )}
+                          {showFinancialControls && onOpenPaymentManager && (
                             <button
                               onClick={() => onOpenPaymentManager(member.id, 'list')}
                               className="px-2 py-1 rounded-lg bg-[#417E38]/15 hover:bg-[#417E38] hover:text-white text-[#155544] border border-[#417E38]/40 font-extrabold text-[11px] transition-colors cursor-pointer flex items-center gap-1 shadow-2xs whitespace-nowrap"
@@ -1181,7 +1225,7 @@ export const MembersList: React.FC<MembersListProps> = ({
                               <span>ክፍያዎች</span>
                             </button>
                           )}
-                          {onOpenBatchPayment && (
+                          {showFinancialControls && onOpenBatchPayment && (
                             <button
                               onClick={() => onOpenBatchPayment(member.id)}
                               className="px-2 py-1 rounded-lg bg-[#5A8FBB]/20 hover:bg-[#517DA2] hover:text-white text-[#0F2438] border border-[#517DA2]/45 font-extrabold text-[11px] transition-colors cursor-pointer flex items-center gap-1 shadow-2xs whitespace-nowrap"
@@ -1191,23 +1235,28 @@ export const MembersList: React.FC<MembersListProps> = ({
                               <span>ክፍፍል</span>
                             </button>
                           )}
-                          <button
-                            onClick={() => onRecordPayment(member.id)}
-                            className="px-2.5 py-1 rounded-lg bg-[#1DAB61]/25 hover:bg-[#1DAB61] text-[#042116] border border-[#417E38]/40 font-extrabold text-[11px] transition-colors cursor-pointer whitespace-nowrap"
-                            title="ክፍያ መዝግብ"
-                          >
-                            መዝግብ
-                          </button>
-                          <button
-                            onClick={() => setMemberToDelete(member)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#83257B]/10 hover:bg-[#83257B] hover:text-white text-[#83257B] border border-[#83257B]/45 font-extrabold text-[11px] transition-colors shadow-2xs cursor-pointer whitespace-nowrap"
-                            title="በስህተት የተመዘገበ አባል ሰርዝ (Delete Member)"
-                          >
-                            <Trash2 className="w-3 h-3 text-red-600" />
-                            <span>ሰርዝ</span>
-                          </button>
+                          {showFinancialControls && (
+                            <button
+                              onClick={() => onRecordPayment(member.id)}
+                              className="px-2.5 py-1 rounded-lg bg-[#1DAB61]/25 hover:bg-[#1DAB61] text-[#042116] border border-[#417E38]/40 font-extrabold text-[11px] transition-colors cursor-pointer whitespace-nowrap"
+                              title="ክፍያ መዝግብ"
+                            >
+                              መዝግብ
+                            </button>
+                          )}
+                          {allowDelete && (
+                            <button
+                              onClick={() => setMemberToDelete(member)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#83257B]/10 hover:bg-[#83257B] hover:text-white text-[#83257B] border border-[#83257B]/45 font-extrabold text-[11px] transition-colors shadow-2xs cursor-pointer whitespace-nowrap"
+                              title="በስህተት የተመዘገበ አባል ሰርዝ (Delete Member)"
+                            >
+                              <Trash2 className="w-3 h-3 text-red-600" />
+                              <span>ሰርዝ</span>
+                            </button>
+                          )}
                         </div>
                       </td>
+                      )}
                     </tr>
                   );
                 })
@@ -1227,8 +1276,9 @@ export const MembersList: React.FC<MembersListProps> = ({
           contributions={contributions}
           settings={settings}
           isMasterAdmin={isMasterAdmin}
+          contactOnlyMode={contactOnlyEdit}
           onUpdateMember={onUpdateMember}
-          onDeleteMember={onDeleteMember}
+          onDeleteMember={allowDelete ? onDeleteMember : undefined}
           onToggleMonthlyStatus={onToggleMonthlyStatus}
           onToggleGenStatus={onToggleGenStatus}
         />

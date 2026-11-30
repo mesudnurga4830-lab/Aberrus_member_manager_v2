@@ -189,6 +189,7 @@
         "email": { "type": "string", "description": "Optional Google email for Google sign-in", "maxLength": 160 },
         "authEmail": { "type": "string", "description": "Normalized Firebase Auth email (<phone>@abarrus.local)", "maxLength": 160 },
         "authUid": { "type": "string", "description": "Optional Firebase Auth UID", "maxLength": 128 },
+        "authMethod": { "type": "string", "description": "Authorized login method for this role", "enum": ["phone", "email", "both"] },
         "role": { "type": "string", "description": "Assigned role type", "enum": ["super_admin", "co_admin", "finance_officer", "secretary", "family_head", "member"] },
         "roleLabel": { "type": "string", "description": "Human-readable role title", "maxLength": 80 },
         "permissions": { "type": "array", "description": "Granted permission keys" },

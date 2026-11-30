@@ -38,6 +38,7 @@ import {
   getContributionMonth,
   getContributionYear,
   getEffectiveMonthlyRate,
+  getMemberGenContributionStats,
   isPaidOrPartialStatus,
   isPendingStatus,
 } from '../utils/storage';
@@ -46,8 +47,10 @@ import {
   buildMemberLoginGuideText,
   buildMemberLinkOnlyMessage,
   getAppUrl,
+  getFamilyHeadDirectChatUrl,
   normalizeEthiopianPhone,
   MemberSendMode,
+  TelegramDispatchPayload,
 } from '../utils/telegramShare';
 
 interface SecretaryRemindersPanelProps {
@@ -59,6 +62,9 @@ interface SecretaryRemindersPanelProps {
   currentUserName?: string;
   initialMonth?: number;
   initialYear?: number;
+  allowedModes?: ('monthly' | 'generation')[];
+  initialMode?: 'monthly' | 'generation';
+  onDispatchTelegram?: (payload: TelegramDispatchPayload) => void;
 }
 
 interface ServerPreviewMember {
@@ -119,7 +125,19 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
   currentUserName = 'ጸሀፊ (Secretary)',
   initialMonth,
   initialYear,
+  allowedModes,
+  initialMode,
+  onDispatchTelegram,
 }) => {
+  const effectiveAllowedModes: ('monthly' | 'generation')[] = useMemo(
+    () => (allowedModes && allowedModes.length > 0 ? allowedModes : ['monthly', 'generation']),
+    [allowedModes]
+  );
+  const [reminderMode, setReminderMode] = useState<'monthly' | 'generation'>(() => {
+    const candidate = initialMode || effectiveAllowedModes[0] || 'monthly';
+    return effectiveAllowedModes.includes(candidate) ? candidate : effectiveAllowedModes[0];
+  });
+
   const currentEth = getCurrentEthiopianDate();
   const [selectedMonth, setSelectedMonth] = useState<number>(initialMonth || currentEth.month || 11);
   const [selectedYear, setSelectedYear] = useState<number>(initialYear || currentEth.year || 2018);
@@ -128,6 +146,7 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
   const [linkFilter, setLinkFilter] = useState<'all' | 'bot_linked' | 'manual_only'>('all');
   const [sendMode, setSendMode] = useState<MemberSendMode>('both');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [showFamilyFollowUp, setShowFamilyFollowUp] = useState<boolean>(true);
 
   // Schedule & template settings
   const [enableAutoReminders, setEnableAutoReminders] = useState<boolean>(
@@ -186,6 +205,14 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
     }
   }, [initialMonth, initialYear]);
 
+  useEffect(() => {
+    if (initialMode && effectiveAllowedModes.includes(initialMode)) {
+      setReminderMode(initialMode);
+    } else if (!effectiveAllowedModes.includes(reminderMode)) {
+      setReminderMode(effectiveAllowedModes[0]);
+    }
+  }, [initialMode, effectiveAllowedModes, reminderMode]);
+
   const familyMap = useMemo(() => {
     const map = new Map<string, Family>();
     families.forEach((f) => map.set(f.id, f));
@@ -227,7 +254,7 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
     try {
       const headers = await getAuthHeaders();
       const res = await fetch(
-        `/api/reminders/unpaid-preview?month=${selectedMonth}&year=${selectedYear}&skipPending=${skipPendingClaims}`,
+        `/api/reminders/unpaid-preview?month=${selectedMonth}&year=${selectedYear}&skipPending=${skipPendingClaims}&mode=${reminderMode}`,
         { headers }
       );
       if (res.ok) {
@@ -246,7 +273,7 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
     } finally {
       setIsLoadingPreview(false);
     }
-  }, [getAuthHeaders, selectedMonth, selectedYear, skipPendingClaims]);
+  }, [getAuthHeaders, selectedMonth, selectedYear, skipPendingClaims, reminderMode]);
 
   useEffect(() => {
     void loadServerPreview();
@@ -256,19 +283,24 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
   // Compute live Unpaid members from current Firestore state + enrich with server telegramUsers mapping
   const allUnpaidRows = useMemo(() => {
     const paidOrPartialIds = new Set<string>();
-    const pendingIds = new Set<string>();
+    const pendingMonthlyIds = new Set<string>();
+    const pendingGenIds = new Set<string>();
 
     for (const c of contributions) {
+      const mId = String(c.memberId || '').trim();
+      if (!mId) continue;
+      if (c.type === 'ትውልድ') {
+        if (isPendingStatus(c.status)) pendingGenIds.add(mId);
+        continue;
+      }
       if (!isMonthlyType(c.type)) continue;
       if (getContributionMonth(c) !== selectedMonth || getContributionYear(c) !== selectedYear) {
         continue;
       }
-      const mId = String(c.memberId || '').trim();
-      if (!mId) continue;
       if (isPaidOrPartialStatus(c.status)) {
         paidOrPartialIds.add(mId);
       } else if (isPendingStatus(c.status)) {
-        pendingIds.add(mId);
+        pendingMonthlyIds.add(mId);
       }
     }
 
@@ -280,6 +312,8 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
       member: Member;
       family?: Family;
       expectedAmount: number;
+      genPaidSoFar?: number;
+      genExpectedTotal?: number;
       hasPendingClaim: boolean;
       botLinked: boolean;
       telegramChatId: string;
@@ -291,13 +325,31 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
 
     for (const m of members) {
       if (m.isMinor) continue;
-      if (paidOrPartialIds.has(m.id)) continue;
-      const hasPendingClaim = pendingIds.has(m.id);
-      if (skipPendingClaims && hasPendingClaim) continue;
+
+      let expectedAmount = 0;
+      let hasPendingClaim = false;
+      let genPaidSoFar: number | undefined;
+      let genExpectedTotal: number | undefined;
+
+      if (reminderMode === 'generation') {
+        if (m.isSpouse) continue;
+        const genStats = getMemberGenContributionStats(m, settings, contributions);
+        if (genStats.remainingBalance <= 0) continue;
+        hasPendingClaim = pendingGenIds.has(m.id);
+        if (skipPendingClaims && hasPendingClaim) continue;
+        const serverMatch = serverPreviewMap.get(m.id);
+        expectedAmount = serverMatch?.expectedAmount ?? genStats.remainingBalance;
+        genPaidSoFar = genStats.paidSoFar;
+        genExpectedTotal = genStats.expectedAmount;
+      } else {
+        if (paidOrPartialIds.has(m.id)) continue;
+        hasPendingClaim = pendingMonthlyIds.has(m.id);
+        if (skipPendingClaims && hasPendingClaim) continue;
+        const serverMatch = serverPreviewMap.get(m.id);
+        expectedAmount = serverMatch?.expectedAmount ?? getEffectiveMonthlyRate(m, settings);
+      }
 
       const serverMatch = serverPreviewMap.get(m.id);
-      const expectedAmount =
-        serverMatch?.expectedAmount ?? getEffectiveMonthlyRate(m, settings);
       const rawChatId = String(
         serverMatch?.telegramChatId || m.telegramChatId || m.telegramId || ''
       ).trim();
@@ -311,9 +363,17 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
         `${appUrl}/login?token=${encodeURIComponent(m.loginToken || m.id)}`;
 
       const loginGuide = buildMemberLoginGuideText(m, personalUrl);
+      const defaultReportOnly =
+        reminderMode === 'generation'
+          ? `ውድ ${m.fullName} (${m.id})፤ ከትውልድ መዋጮ (${(genExpectedTotal || expectedAmount).toLocaleString()} ብር) ውስጥ እስካሁን ${(genPaidSoFar || 0).toLocaleString()} ብር የተከፈለ ሲሆን ቀሪ ${expectedAmount.toLocaleString()} ብር ስላልተከፈለ እባክዎ በCBE ሂሳብ ${cbeAccount} (${cbeName}) በመክፈል በግል ገጽዎ ያስመዝግቡ።`
+          : `ውድ ${m.fullName} (${m.id})፤ የ${monthName} ${selectedYear} ዓ.ም ወርሃዊ መዋጮ (${expectedAmount.toLocaleString()} ብር) እስካሁን ስላልተከፈለ እባክዎ በCBE ሂሳብ ${cbeAccount} (${cbeName}) በመክፈል በግል ገጽዎ ያስመዝግቡ።`;
       const reportOnlyText = customMessage.trim()
-        ? `${customMessage.trim()}\n\nአባል: ${m.fullName} (${m.id})\nወር: ${monthName} ${selectedYear} ዓ.ም\nመጠን: ${expectedAmount.toLocaleString()} ብር\nCBE: ${cbeAccount} (${cbeName})`
-        : `ውድ ${m.fullName} (${m.id})፤ የ${monthName} ${selectedYear} ዓ.ም ወርሃዊ መዋጮ (${expectedAmount.toLocaleString()} ብር) እስካሁን ስላልተከፈለ እባክዎ በCBE ሂሳብ ${cbeAccount} (${cbeName}) በመክፈል በግል ገጽዎ ያስመዝግቡ።`;
+        ? `${customMessage.trim()}\n\nአባል: ${m.fullName} (${m.id})\n${
+            reminderMode === 'generation'
+              ? 'ዓይነት: የትውልድ መዋጮ (ቀሪ)'
+              : `ወር: ${monthName} ${selectedYear} ዓ.ም`
+          }\nመጠን: ${expectedAmount.toLocaleString()} ብር\nCBE: ${cbeAccount} (${cbeName})`
+        : defaultReportOnly;
       const linkOnlyText = buildMemberLinkOnlyMessage(m, personalUrl);
       const plainText =
         sendMode === 'report_only'
@@ -334,6 +394,8 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
         member: m,
         family: familyMap.get(m.familyId),
         expectedAmount,
+        genPaidSoFar,
+        genExpectedTotal,
         hasPendingClaim,
         botLinked,
         telegramChatId: rawChatId,
@@ -357,6 +419,7 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
     customMessage,
     monthName,
     sendMode,
+    reminderMode,
   ]);
 
   const filteredUnpaidRows = useMemo(() => {
@@ -375,7 +438,7 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
   // Select all bot-linked unpaid members by default when list updates
   useEffect(() => {
     setSelectedIds(new Set(allUnpaidRows.filter((r) => r.botLinked).map((r) => r.member.id)));
-  }, [selectedMonth, selectedYear, skipPendingClaims, allUnpaidRows.length]);
+  }, [selectedMonth, selectedYear, skipPendingClaims, reminderMode, allUnpaidRows.length]);
 
   const stats = useMemo(() => {
     const totalUnpaid = allUnpaidRows.length;
@@ -384,6 +447,57 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
     const totalDueAmount = allUnpaidRows.reduce((sum, r) => sum + r.expectedAmount, 0);
     return { totalUnpaid, botLinkedCount, manualOnlyCount, totalDueAmount };
   }, [allUnpaidRows]);
+
+  const familyFollowUpGroups = useMemo(() => {
+    const cbeAccount = settings.associationInfo?.cbeAccount || '1000778285146';
+    const cbeName = settings.associationInfo?.cbeAccountName || 'Aida, Ibrahim and zebiba';
+    const appUrl = getAppUrl();
+    const grouped = new Map<
+      string,
+      {
+        family: Family;
+        rows: typeof allUnpaidRows;
+        totalDue: number;
+      }
+    >();
+
+    for (const r of allUnpaidRows) {
+      const fam = r.family || {
+        id: r.member.familyId || 'FA000',
+        familyName: r.member.familyName || 'የአበሩስ ቤተሰብ',
+        headName: 'የቤተሰብ ተወካይ',
+        phone: '',
+        generationRoot: 3,
+      };
+      const existing = grouped.get(fam.id) || { family: fam, rows: [], totalDue: 0 };
+      existing.rows.push(r);
+      existing.totalDue += r.expectedAmount;
+      grouped.set(fam.id, existing);
+    }
+
+    return Array.from(grouped.values())
+      .map((g) => {
+        const lines = g.rows
+          .map(
+            (r, idx) =>
+              `${idx + 1}. ${r.member.fullName} (${r.member.id}) — ${r.expectedAmount.toLocaleString()} ብር`
+          )
+          .join('\n');
+        const portalUrl = `${appUrl}/?role=family_head&familyId=${encodeURIComponent(g.family.id)}`;
+        const title =
+          reminderMode === 'generation'
+            ? `የትውልድ መዋጮ ቀሪ ክፍያ ማሳሰቢያ`
+            : `የ${monthName} ${selectedYear} ዓ.ም ወርሃዊ መዋጮ ማሳሰቢያ`;
+        const messageText = `🏛️ የአበሩስ አንድነት ማህበር — ${title}\n━━━━━━━━━━━━━━━━━━━━\n👨‍👩‍👧‍👦 ቤተሰብ፦ ${g.family.familyName} (${g.family.id})\n👤 የቤተሰብ ተወካይ፦ ${g.family.headName}\n\n❌ ያልከፈሉ አባላት (${g.rows.length}) — ጠቅላላ ቀሪ፡ ${g.totalDue.toLocaleString()} ብር\n${lines}\n\n🏦 የCBE ሂሳብ፦ ${cbeAccount} (${cbeName})\n📲 የወኪል ገጽ ሊንክ፦ ${portalUrl}\n\nእባክዎ ተከታትለው እንዲከፍሉ ያሳስቡ።`;
+        const directUrl = g.family.phone
+          ? `https://t.me/${normalizeEthiopianPhone(g.family.phone)}?text=${encodeURIComponent(messageText)}`
+          : g.family.telegram
+          ? `${getFamilyHeadDirectChatUrl(g.family)}?text=${encodeURIComponent(messageText)}`
+          : `https://t.me/share/url?url=${encodeURIComponent(portalUrl)}&text=${encodeURIComponent(messageText)}`;
+        return { ...g, messageText, directUrl };
+      })
+      .sort((a, b) => b.rows.length - a.rows.length);
+  }, [allUnpaidRows, reminderMode, monthName, selectedYear, settings.associationInfo]);
 
   const toggleSelect = (memberId: string) => {
     setSelectedIds((prev) => {
@@ -462,6 +576,7 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
         method: 'POST',
         headers,
         body: JSON.stringify({
+          mode: reminderMode,
           month: selectedMonth,
           year: selectedYear,
           memberIds: idsToSend,
@@ -544,40 +659,83 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
             )}
           </div>
           <h2 className="text-lg sm:text-xl font-extrabold text-white">
-            ለ{monthName} {selectedYear} ዓ.ም ያልከፈሉ (Unpaid) አባላት አውቶማቲክ የቴሌግራም ማሳሰቢያ
+            {reminderMode === 'generation'
+              ? 'የትውልድ መዋጮ ያልከፈሉ / ቀሪ ያለባቸው አባላት የቴሌግራም ማሳሰቢያ'
+              : `ለ${monthName} ${selectedYear} ዓ.ም ያልከፈሉ (Unpaid) አባላት አውቶማቲክ የቴሌግራም ማሳሰቢያ`}
           </h2>
           <p className="text-xs font-semibold text-white/90 max-w-2xl">
-            በተመረጠው ወር ወርሃዊ መዋጮ ያልከፈሉ አባላትን ለይቶ በቴሌግራም ቦት በአንድ ጊዜ ወይም በወርሃዊ መርሐግብር ማሳሰቢያ ይልካል።
+            {reminderMode === 'generation'
+              ? 'የትውልድ መዋጮ ያልጨረሱ አባላትን እና የቤተሰብ ተወካዮችን ለይቶ በቴሌግራም ማሳሰቢያ እና ሪፖርት ይልካል።'
+              : 'በተመረጠው ወር ወርሃዊ መዋጮ ያልከፈሉ አባላትን እና የቤተሰብ ተወካዮችን ለይቶ በቴሌግራም ቦት ማሳሰቢያ ይልካል።'}
           </p>
         </div>
 
-        {/* Period & Action Controls */}
+        {/* Mode Switcher + Period & Action Controls */}
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={selectedMonth}
-            onChange={(e) => setSelectedMonth(Number(e.target.value))}
-            className="text-xs font-extrabold bg-white border-2 border-[#5A8FBB] rounded-xl px-3 py-2 text-neutral-950 cursor-pointer"
-            aria-label="የኢትዮጵያ ወር"
-          >
-            {ETHIOPIAN_MONTHS.map((m) => (
-              <option key={m.number} value={m.number}>
-                ወር {m.number} · {m.amharic}
-              </option>
-            ))}
-          </select>
+          {effectiveAllowedModes.length > 1 ? (
+            <div className="inline-flex items-center p-1 rounded-xl bg-white/15 border border-white/25">
+              {effectiveAllowedModes.includes('monthly') && (
+                <button
+                  type="button"
+                  onClick={() => setReminderMode('monthly')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition-colors ${
+                    reminderMode === 'monthly'
+                      ? 'bg-white text-[#155544]'
+                      : 'text-white hover:bg-white/10'
+                  }`}
+                >
+                  1. ወርሃዊ ማሳሰቢያ
+                </button>
+              )}
+              {effectiveAllowedModes.includes('generation') && (
+                <button
+                  type="button"
+                  onClick={() => setReminderMode('generation')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition-colors ${
+                    reminderMode === 'generation'
+                      ? 'bg-white text-[#83257B]'
+                      : 'text-white hover:bg-white/10'
+                  }`}
+                >
+                  2. የትውልድ ማሳሰቢያ
+                </button>
+              )}
+            </div>
+          ) : (
+            <span className="px-3 py-1.5 rounded-xl bg-white/20 border border-white/30 text-xs font-extrabold text-white">
+              {reminderMode === 'generation' ? '2. የትውልድ መዋጮ ክትትል ብቻ' : '1. የወርሃዊ ክፍያ ክትትል ብቻ'}
+            </span>
+          )}
 
-          <select
-            value={selectedYear}
-            onChange={(e) => setSelectedYear(Number(e.target.value))}
-            className="text-xs font-extrabold bg-white border-2 border-[#5A8FBB] rounded-xl px-3 py-2 text-neutral-950 font-mono cursor-pointer"
-            aria-label="ዓመተ ምህረት"
-          >
-            {yearOptions.map((y) => (
-              <option key={y} value={y}>
-                {y} ዓ.ም
-              </option>
-            ))}
-          </select>
+          {reminderMode === 'monthly' && (
+            <>
+              <select
+                value={selectedMonth}
+                onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                className="text-xs font-extrabold bg-white border-2 border-[#5A8FBB] rounded-xl px-3 py-2 text-neutral-950 cursor-pointer"
+                aria-label="የኢትዮጵያ ወር"
+              >
+                {ETHIOPIAN_MONTHS.map((m) => (
+                  <option key={m.number} value={m.number}>
+                    ወር {m.number} · {m.amharic}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(Number(e.target.value))}
+                className="text-xs font-extrabold bg-white border-2 border-[#5A8FBB] rounded-xl px-3 py-2 text-neutral-950 font-mono cursor-pointer"
+                aria-label="ዓመተ ምህረት"
+              >
+                {yearOptions.map((y) => (
+                  <option key={y} value={y}>
+                    {y} ዓ.ም
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
 
           <button
             type="button"
@@ -748,10 +906,12 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
                 ? customMessage
                     .replace(/\{name\}/gi, sampleMember.member.fullName)
                     .replace(/\{memberId\}/gi, sampleMember.member.id)
-                    .replace(/\{month\}/gi, monthName)
+                    .replace(/\{month\}/gi, reminderMode === 'generation' ? 'የትውልድ መዋጮ' : monthName)
                     .replace(/\{year\}/gi, String(selectedYear))
                     .replace(/\{amount\}/gi, `${sampleMember.expectedAmount.toLocaleString()} ብር`)
                     .replace(/\{cbeAccount\}/gi, settings.associationInfo?.cbeAccount || '1000778285146')
+                : reminderMode === 'generation'
+                ? `🔔 የትውልድ መዋጮ ክፍያ ማሳሰቢያ\nውድ ${sampleMember.member.fullName} (${sampleMember.member.id})፤\nከትውልድ መዋጮ ውስጥ ቀሪ (${sampleMember.expectedAmount.toLocaleString()} ብር) ያልተከፈለ በመሆኑ እባክዎ በCBE ${settings.associationInfo?.cbeAccount || '1000778285146'} በመክፈል ደረሰኙን በፖርታልዎ ያስመዝግቡ።`
                 : `🔔 የወርሃዊ መዋጮ ክፍያ ማሳሰቢያ\nውድ ${sampleMember.member.fullName} (${sampleMember.member.id})፤\nየ${monthName} ${selectedYear} ዓ.ም ወርሃዊ መዋጮ (${sampleMember.expectedAmount.toLocaleString()} ብር) እስካሁን ያልተከፈለ በመሆኑ እባክዎ በCBE ${settings.associationInfo?.cbeAccount || '1000778285146'} በመክፈል ደረሰኙን በፖርታልዎ ያስመዝግቡ።`}
             </div>
           )}
@@ -1008,7 +1168,9 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
                 </th>
                 <th className="py-3 px-3">አባል እና መታወቂያ</th>
                 <th className="py-3 px-3">ቤተሰብ</th>
-                <th className="py-3 px-3 text-right">ወርሃዊ ተመን</th>
+                <th className="py-3 px-3 text-right">
+                  {reminderMode === 'generation' ? 'ቀሪ የትውልድ መዋጮ' : 'ወርሃዊ ተመን'}
+                </th>
                 <th className="py-3 px-3">የቴሌግራም ግንኙነት</th>
                 <th className="py-3 px-3 text-right">ፈጣን ማሳሰቢያ</th>
               </tr>
@@ -1019,6 +1181,8 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
                   <td colSpan={6} className="py-12 text-center text-xs font-bold text-neutral-600">
                     {isLoadingPreview
                       ? 'ያልከፈሉ አባላትን በመጫን ላይ...'
+                      : reminderMode === 'generation'
+                      ? 'በዚህ ማጣሪያ ውስጥ ቀሪ የትውልድ መዋጮ ያለበት አባል አልተገኘም።'
                       : `ለ${monthName} ${selectedYear} ዓ.ም በዚህ ማጣሪያ ውስጥ ያልከፈለ አባል አልተገኘም።`}
                   </td>
                 </tr>
@@ -1122,6 +1286,91 @@ export const SecretaryRemindersPanel: React.FC<SecretaryRemindersPanelProps> = (
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Family Representatives Follow-up Section (ለቤተሰብ ተወካዮች ሪፖርት እና ማሳሰቢያ) */}
+      <div className="bg-white rounded-2xl border-2 border-[#83257B]/35 shadow-sm overflow-hidden">
+        <div className="px-4 py-3 bg-[#83257B]/8 border-b border-[#83257B]/20 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-[#83257B]" />
+            <h3 className="text-xs sm:text-sm font-extrabold text-neutral-950">
+              ለቤተሰብ ተወካዮች ሪፖርት እና ማሳሰቢያ ({familyFollowUpGroups.length} ቤተሰቦች)
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowFamilyFollowUp((v) => !v)}
+            className="px-2.5 py-1 rounded-lg bg-white border border-[#83257B]/30 text-[11px] font-extrabold text-[#83257B] cursor-pointer"
+          >
+            {showFamilyFollowUp ? 'ደብቅ' : 'አሳይ'}
+          </button>
+        </div>
+
+        {showFamilyFollowUp && (
+          <div className="divide-y divide-neutral-100 max-h-72 overflow-y-auto">
+            {familyFollowUpGroups.length === 0 ? (
+              <div className="py-8 text-center text-xs font-bold text-emerald-800">
+                ሁሉም ቤተሰቦች በዚህ ክፍል ውስጥ ክፍያቸውን አጠናቀዋል።
+              </div>
+            ) : (
+              familyFollowUpGroups.map((group) => (
+                <div
+                  key={group.family.id}
+                  className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-neutral-50"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-mono text-[11px] font-extrabold px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-800">
+                        {group.family.id}
+                      </span>
+                      <span className="font-extrabold text-xs text-neutral-950">
+                        {group.family.familyName}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-extrabold">
+                        {group.rows.length} ያልከፈሉ ({group.totalDue.toLocaleString()} ብር)
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-neutral-600">
+                      ተወካይ፡ <strong className="text-neutral-900">{group.family.headName}</strong>
+                      {group.family.phone ? ` · ${group.family.phone}` : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {onDispatchTelegram ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onDispatchTelegram({
+                            name: `${group.family.headName} (${group.family.id})`,
+                            role: 'የቤተሰብ ተወካይ',
+                            phone: group.family.phone || '',
+                            telegram: group.family.telegram || '',
+                            messageText: group.messageText,
+                            directUrl: group.directUrl,
+                          })
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-[#83257B] hover:bg-[#155544] text-white text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      >
+                        <Send className="w-3 h-3" />
+                        <span>ለተወካይ ሪፖርት ላክ</span>
+                      </button>
+                    ) : (
+                      <a
+                        href={group.directUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 rounded-lg bg-[#83257B] hover:bg-[#155544] text-white text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <span>በTelegram ላክ</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
       </div>
 
       {/* Dispatch Logs History */}

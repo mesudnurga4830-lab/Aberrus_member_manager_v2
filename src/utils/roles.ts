@@ -8,71 +8,123 @@ import { MASTER_ADMIN } from './adminAuth';
 
 export interface PermissionDefinition {
   key: PermissionKey;
+  number?: number;
   labelAm: string;
   labelEn: string;
   descriptionAm: string;
+  category: 'core_responsibility' | 'advanced_admin' | 'legacy';
 }
 
-export const ALL_PERMISSIONS: PermissionDefinition[] = [
+/**
+ * 5 Separated Core Responsibilities requested for granular delegation:
+ * 1. Monthly unpaid/paid tracking + member & family-head reports/reminders
+ * 2. Generation unpaid/paid tracking + member & family-head reports/reminders
+ * 3. Member complaints & appeals follow-up and replying
+ * 4. Member phone & Telegram account filling & updating
+ * 5. New member registration
+ */
+export const SEPARATED_RESPONSIBILITIES: PermissionDefinition[] = [
   {
-    key: 'view_dashboard',
-    labelAm: 'ዳሽቦርድ እና ሪፖርቶች',
-    labelEn: 'Dashboard & Reports',
-    descriptionAm: 'የገቢ ማጠቃለያ ዳሽቦርድን እና አጠቃላይ መረጃዎችን ማየት',
+    key: 'manage_monthly_tracking',
+    number: 1,
+    labelAm: '1. ወርሃዊ ክፍያ ክትትል፣ ሪፖርት እና ማሳሰቢያ',
+    labelEn: '1. Monthly Payment Tracking & Reminders',
+    descriptionAm:
+      'ወርሃዊ ክፍያ የከፈሉ እና ያልከፈሉ አባላትን ተመልክቶ ላልከፈሉ አባላት እና ለቤተሰብ ተወካዮች ተከታትሎ ሪፖርት እና ማሳሰቢያ ይልካል።',
+    category: 'core_responsibility',
   },
   {
-    key: 'record_payments',
-    labelAm: 'ክፍያ መመዝገብ እና ማጽደቅ',
-    labelEn: 'Record & Manage Payments',
-    descriptionAm: 'ወርሃዊ/የትውልድ ክፍያ መመዝገብ፣ የጅምላ ደረሰኝ እና ክፍያ ማስተዳደር',
-  },
-  {
-    key: 'manage_members',
-    labelAm: 'አባላትን ማስተዳደር',
-    labelEn: 'Manage Members',
-    descriptionAm: 'አዲስ አባል መጨመር፣ መረጃ ማስተካከል እና የአባላት ማውጫ ማየት',
-  },
-  {
-    key: 'view_payment_lists',
-    labelAm: 'የከፈሉ/ያልከፈሉ ስም ዝርዝር እና PDF',
-    labelEn: 'Payment Status Lists & PDF',
-    descriptionAm: 'የከፈሉ፣ በከፊል እና ያልከፈሉ ስም ዝርዝር መመልከትና ሪፖርት ማውጣት',
-  },
-  {
-    key: 'send_reminders',
-    labelAm: 'የክፍያ ማሳሰቢያ መላክ (Telegram)',
-    labelEn: 'Send Telegram Payment Reminders',
-    descriptionAm: 'ለወሩ ላልከፈሉ አባላት በቴሌግራም አውቶማቲክ የክፍያ ማሳሰቢያ መላክ',
+    key: 'manage_generation_tracking',
+    number: 2,
+    labelAm: '2. የትውልድ መዋጮ ክትትል፣ ሪፖርት እና ማሳሰቢያ',
+    labelEn: '2. Generation Payment Tracking & Reminders',
+    descriptionAm:
+      'የትውልድ መዋጮ የከፈሉ እና ያልከፈሉ አባላትን ተመልክቶ ላልከፈሉ አባላት እና ለቤተሰብ ተወካዮች ተከታትሎ ሪፖርት እና ማሳሰቢያ ይልካል።',
+    category: 'core_responsibility',
   },
   {
     key: 'manage_complaints',
-    labelAm: 'የአባላት ቅሬታዎች መመለስ',
-    labelEn: 'Handle Complaints',
-    descriptionAm: 'የአባላትን ቅሬታ ማንበብ፣ መልስ መስጠት እና አላስፈላጊ ቅሬታ መሰረዝ',
+    number: 3,
+    labelAm: '3. የአባላት ቅሬታ እና አቤቱታ መከታተል እና መመለስ',
+    labelEn: '3. Complaints & Appeals Handling',
+    descriptionAm:
+      'ከአባላት የሚላኩ ቅሬታ እና አቤቱታዎችን ተከታትሎ መልስ ይሰጣል (ሌሎች ክፍሎችን አያይም)።',
+    category: 'core_responsibility',
   },
   {
-    key: 'manage_family_heads',
-    labelAm: 'የቤተሰብ ወኪሎች ክፍል',
-    labelEn: 'Family Representatives Portal',
-    descriptionAm: 'የቤተሰብ ወኪሎች ገጽን እና የቤተሰብ መረጃን ማስተዳደር',
+    key: 'edit_member_contacts',
+    number: 4,
+    labelAm: '4. የአባላት ስልክ እና ቴሌግራም አካውንት ማስተካከል',
+    labelEn: '4. Member Phone & Telegram Updater',
+    descriptionAm:
+      'የአባላትን ስልክ ቁጥር እና ቴሌግራም አካውንት ብቻ አስተካክሎ ይሞላል እና አፕዴት ያደርጋል።',
+    category: 'core_responsibility',
   },
   {
-    key: 'manage_settings',
-    labelAm: 'ተመኖች እና አመራር ማስተካከያ',
-    labelEn: 'Settings & Leadership',
-    descriptionAm: 'የመዋጮ ተመኖችን እና የማህበሩን አመራር ሹመቶች ማስተካከል',
-  },
-  {
-    key: 'manage_roles',
-    labelAm: 'ሚና እና ፍቃድ አስተዳደር',
-    labelEn: 'Role & Permission Management',
-    descriptionAm: 'ለሌሎች ሰዎች ሚና መስጠት፣ ማስተካከል እና መሰረዝ (Revoke)',
+    key: 'register_new_members',
+    number: 5,
+    labelAm: '5. አዲስ አባል መመዝገብ',
+    labelEn: '5. New Member Registrar',
+    descriptionAm:
+      'አዲስ አባል ብቻ ይመዘግባል (የክፍያ መዝገብ ወይም የሌላ ክፍል ዝርዝር አያይም)።',
+    category: 'core_responsibility',
   },
 ];
 
-export const ALL_PERMISSION_KEYS: PermissionKey[] = ALL_PERMISSIONS.map((p) => p.key);
+export const ADVANCED_ADMIN_PERMISSIONS: PermissionDefinition[] = [
+  {
+    key: 'view_dashboard',
+    labelAm: 'አጠቃላይ ዳሽቦርድ እና የገቢ ማጠቃለያ',
+    labelEn: 'Full Financial Dashboard',
+    descriptionAm: 'የገቢ ማጠቃለያ ዳሽቦርድን፣ አመራር እና የፋይናንስ ሪፖርቶችን ማየት',
+    category: 'advanced_admin',
+  },
+  {
+    key: 'record_payments',
+    labelAm: 'ክፍያ መመዝገብ እና ደረሰኝ ማስተዳደር',
+    labelEn: 'Record Payments',
+    descriptionAm: 'ወርሃዊ/የትውልድ ክፍያ መመዝገብ እና የጅምላ ደረሰኝ ማስተዳደር (በዋና አድሚን የሚጸድቅ)',
+    category: 'advanced_admin',
+  },
+  {
+    key: 'manage_members',
+    labelAm: 'ሙሉ የአባላት አስተዳደር (Edit/Delete/Bulk)',
+    labelEn: 'Full Member Management',
+    descriptionAm: 'ሁሉንም የአባላት መረጃ ማስተካከል፣ መሰረዝ እና የቤተሰብ ዛፍ ማየት',
+    category: 'advanced_admin',
+  },
+  {
+    key: 'manage_family_heads',
+    labelAm: 'ሙሉ የቤተሰብ ወኪሎች ገጽ',
+    labelEn: 'Full Family Heads Portal',
+    descriptionAm: 'የሁሉንም ቤተሰቦች ወርሃዊ እና የትውልድ ወኪል ገጽ በሙሉ ማየት',
+    category: 'advanced_admin',
+  },
+  {
+    key: 'manage_settings',
+    labelAm: 'ተመኖች እና ቅንብሮች ማስተካከያ',
+    labelEn: 'Settings & Rates',
+    descriptionAm: 'የመዋጮ ተመኖችን እና የማህበሩን ቅንብሮች ማስተካከል',
+    category: 'advanced_admin',
+  },
+];
+
+export const ALL_PERMISSIONS: PermissionDefinition[] = [
+  ...SEPARATED_RESPONSIBILITIES,
+  ...ADVANCED_ADMIN_PERMISSIONS,
+];
+
+export const ALL_GRANTABLE_PERMISSION_KEYS: PermissionKey[] = ALL_PERMISSIONS.map((p) => p.key);
+
+export const ALL_PERMISSION_KEYS: PermissionKey[] = [
+  ...ALL_GRANTABLE_PERMISSION_KEYS,
+  'view_payment_lists',
+  'send_reminders',
+  'manage_roles',
+];
 
 export interface RolePresetDefinition {
+  id: string;
   role: AppRoleType;
   labelAm: string;
   labelEn: string;
@@ -82,65 +134,122 @@ export interface RolePresetDefinition {
 
 export const ROLE_PRESETS: RolePresetDefinition[] = [
   {
+    id: 'monthly_tracker',
+    role: 'secretary',
+    labelAm: '1. የወርሃዊ ክፍያ ተከታታይ',
+    labelEn: 'Monthly Tracker',
+    descriptionAm: 'ወርሃዊ የከፈሉ/ያልከፈሉትን ተከታትሎ ለአባላት እና ለቤተሰብ ወኪሎች ሪፖርትና ማሳሰቢያ ይልካል',
+    defaultPermissions: ['manage_monthly_tracking'],
+  },
+  {
+    id: 'generation_tracker',
+    role: 'finance_officer',
+    labelAm: '2. የትውልድ መዋጮ ተከታታይ',
+    labelEn: 'Generation Tracker',
+    descriptionAm: 'የትውልድ መዋጮ የከፈሉ/ያልከፈሉትን ተከታትሎ ለአባላት እና ለቤተሰብ ወኪሎች ሪፖርትና ማሳሰቢያ ይልካል',
+    defaultPermissions: ['manage_generation_tracking'],
+  },
+  {
+    id: 'complaints_officer',
+    role: 'secretary',
+    labelAm: '3. የቅሬታ እና አቤቱታ ተከታታይ',
+    labelEn: 'Complaints Officer',
+    descriptionAm: 'ከአባላት የሚላኩ ቅሬታዎችን እና አቤቱታዎችን ብቻ ተመልክቶ መልስ ይሰጣል',
+    defaultPermissions: ['manage_complaints'],
+  },
+  {
+    id: 'contact_updater',
+    role: 'secretary',
+    labelAm: '4. የስልክ እና ቴሌግራም አስተካካይ',
+    labelEn: 'Contact Updater',
+    descriptionAm: 'የአባላትን ስልክ ቁጥር እና ቴሌግራም አካውንት ብቻ ይሞላል እና ያስተካክላል',
+    defaultPermissions: ['edit_member_contacts'],
+  },
+  {
+    id: 'member_registrar',
+    role: 'secretary',
+    labelAm: '5. የአዲስ አባል መዝጋቢ',
+    labelEn: 'Member Registrar',
+    descriptionAm: 'አዲስ አባላትን ብቻ ይመዘግባል (ክፍያ ወይም ሌላ ክፍል አያይም)',
+    defaultPermissions: ['register_new_members'],
+  },
+  {
+    id: 'co_admin',
     role: 'co_admin',
     labelAm: 'ተባባሪ አስተዳዳሪ (Co-Admin)',
     labelEn: 'Co-Admin',
-    descriptionAm: 'ከሚና አስተዳደር በስተቀር ሁሉንም የአስተዳዳሪ ስራዎች ያከናውናል',
+    descriptionAm: 'ከሚና አስተዳደር በስተቀር ሁሉንም 5ቱን ሀላፊነቶች እና ክፍያ/ዳሽቦርድ ያከናውናል',
     defaultPermissions: [
+      'manage_monthly_tracking',
+      'manage_generation_tracking',
+      'manage_complaints',
+      'edit_member_contacts',
+      'register_new_members',
       'view_dashboard',
       'record_payments',
       'manage_members',
-      'view_payment_lists',
-      'send_reminders',
-      'manage_complaints',
       'manage_family_heads',
       'manage_settings',
     ],
   },
   {
-    role: 'finance_officer',
-    labelAm: 'የፋይናንስ ሀላፊ (Finance)',
-    labelEn: 'Finance Officer',
-    descriptionAm: 'ክፍያዎችን ይመዘግባል፣ ደረሰኞችን ያጸድቃል እና የከፈሉ/ያልከፈሉ ስም ዝርዝር ያያል',
-    defaultPermissions: ['view_dashboard', 'record_payments', 'view_payment_lists'],
-  },
-  {
-    role: 'secretary',
-    labelAm: 'የማህበሩ ጸሀፊ (Secretary)',
-    labelEn: 'Secretary',
-    descriptionAm: 'የአባላት መዝገብ ያስተዳድራል፣ ቅሬታዎችን ይመልሳል እንዲሁም ላልከፈሉ አባላት በቴሌግራም ማሳሰቢያ ይልካል',
-    defaultPermissions: [
-      'view_dashboard',
-      'manage_members',
-      'view_payment_lists',
-      'send_reminders',
-      'manage_complaints',
-    ],
-  },
-  {
+    id: 'family_head',
     role: 'family_head',
     labelAm: 'የቤተሰብ ወኪል (Family Head)',
     labelEn: 'Family Head',
     descriptionAm: 'የቤተሰብ ወኪሎች ገጽን በመጠቀም የቤተሰብ አባላትን እና ክፍያን ይከታተላል',
-    defaultPermissions: ['manage_family_heads', 'record_payments', 'view_payment_lists'],
+    defaultPermissions: ['manage_family_heads'],
   },
 ];
 
-export function getRoleDisplayLabel(role: AppRoleType, lang: 'am' | 'en' = 'am'): string {
+export function getPermissionDisplayLabel(key: PermissionKey): string {
+  const found = ALL_PERMISSIONS.find((p) => p.key === key);
+  if (found) return found.labelAm;
+  if (key === 'view_payment_lists') return 'የከፈሉ/ያልከፈሉ ስም ዝርዝር (Legacy)';
+  if (key === 'send_reminders') return 'የቴሌግራም ማሳሰቢያ (Legacy)';
+  if (key === 'manage_roles') return 'ሚና እና ፍቃድ አስተዳደር (Super Admin)';
+  return key;
+}
+
+export function getRoleDisplayLabel(
+  role: AppRoleType,
+  lang: 'am' | 'en' = 'am',
+  customRoleLabel?: string
+): string {
+  if (customRoleLabel && customRoleLabel.trim() && role !== 'super_admin' && role !== 'member') {
+    return customRoleLabel.trim();
+  }
   switch (role) {
     case 'super_admin':
-      return lang === 'en' ? 'Master Admin' : 'ዋና አስተዳዳሪ';
+      return lang === 'en' ? 'Super Admin' : 'ሱፐር አድሚን (ዋና አስተዳዳሪ)';
     case 'co_admin':
       return lang === 'en' ? 'Co-Admin' : 'ተባባሪ አስተዳዳሪ';
     case 'finance_officer':
-      return lang === 'en' ? 'Finance Officer' : 'የፋይናንስ ሀላፊ';
+      return lang === 'en' ? 'Finance / Tracking Officer' : 'የክፍያ ክትትል ሀላፊ';
     case 'secretary':
-      return lang === 'en' ? 'Secretary' : 'ጸሀፊ';
+      return lang === 'en' ? 'Delegated Officer' : 'የተወከለ ሀላፊ';
     case 'family_head':
       return lang === 'en' ? 'Family Representative' : 'የቤተሰብ ወኪል';
     default:
       return lang === 'en' ? 'Member' : 'አባል';
   }
+}
+
+export function deriveCustomRoleLabelFromPermissions(perms: PermissionKey[]): string {
+  const separated = SEPARATED_RESPONSIBILITIES.filter((r) => perms.includes(r.key));
+  if (separated.length === 1 && perms.length === 1) {
+    return separated[0].labelAm;
+  }
+  if (separated.length > 1 && perms.length <= 5 && !perms.includes('view_dashboard')) {
+    return `የተወከለ ሀላፊ (${separated.map((s) => `#${s.number}`).join(' + ')})`;
+  }
+  if (perms.includes('view_dashboard') && perms.includes('record_payments')) {
+    return 'ተባባሪ አስተዳዳሪ';
+  }
+  if (perms.includes('manage_family_heads') && perms.length === 1) {
+    return 'የቤተሰብ ወኪል';
+  }
+  return 'የተወከለ ሀላፊ';
 }
 
 export interface EffectiveAccess {
@@ -166,7 +275,7 @@ export function resolveEffectiveAccess(params: {
   const { authEmail, authUid, matchedMember, roleAssignments } = params;
   const cleanEmail = String(authEmail || '').trim().toLowerCase();
 
-  // Master Admin check (immutable)
+  // Super Admin check (immutable & exclusive)
   if (cleanEmail && cleanEmail === MASTER_ADMIN.email.toLowerCase()) {
     return {
       isMasterAdmin: true,
@@ -178,28 +287,54 @@ export function resolveEffectiveAccess(params: {
   }
 
   const matchedMemberPhoneTail = normalizePhoneDigits(matchedMember?.phone);
+  const dummyPhoneTail = cleanEmail.endsWith('@abarrus.local')
+    ? normalizePhoneDigits(cleanEmail.replace(/@abarrus\.local$/i, ''))
+    : '';
 
-  // Find active RoleAssignment matching uid, email, authEmail, memberId, or phone tail
-  const activeAssignment = roleAssignments.find((a) => {
+  const matchesAssignment = (a: RoleAssignment): boolean => {
     if (!a || a.status !== 'active' || a.role === 'member') return false;
     if (!Array.isArray(a.permissions) || a.permissions.length === 0) return false;
 
-    if (authUid && a.authUid && a.authUid === authUid) return true;
-    if (cleanEmail) {
-      if (a.email && a.email.trim().toLowerCase() === cleanEmail) return true;
-      if (a.authEmail && a.authEmail.trim().toLowerCase() === cleanEmail) return true;
+    const method = a.authMethod || (a.phone && a.email ? 'both' : a.email && !a.phone ? 'email' : 'phone');
+    const isPhoneLogin = cleanEmail.endsWith('@abarrus.local');
+    const isGoogleLogin = Boolean(cleanEmail && !isPhoneLogin);
+
+    // Enforce granted auth method strictly when specified
+    if (method === 'phone' && isGoogleLogin) {
+      return false;
     }
-    if (matchedMember) {
-      if (a.memberId && a.memberId === matchedMember.id) return true;
-      const aPhoneTail = normalizePhoneDigits(a.phone);
-      if (aPhoneTail && matchedMemberPhoneTail && aPhoneTail === matchedMemberPhoneTail) {
+    if (method === 'email' && isPhoneLogin) {
+      return false;
+    }
+
+    if (authUid && a.authUid && a.authUid === authUid) return true;
+
+    if (cleanEmail) {
+      if ((method === 'email' || method === 'both') && a.email && a.email.trim().toLowerCase() === cleanEmail) {
+        return true;
+      }
+      if ((method === 'phone' || method === 'both') && a.authEmail && a.authEmail.trim().toLowerCase() === cleanEmail) {
         return true;
       }
     }
-    return false;
-  });
 
-  if (!activeAssignment) {
+    const aPhoneTail = normalizePhoneDigits(a.phone);
+    if ((method === 'phone' || method === 'both') && aPhoneTail) {
+      if (dummyPhoneTail && aPhoneTail === dummyPhoneTail) return true;
+      if (isPhoneLogin && matchedMemberPhoneTail && aPhoneTail === matchedMemberPhoneTail) {
+        return true;
+      }
+    }
+
+    if (matchedMember && isPhoneLogin && a.memberId && a.memberId === matchedMember.id) {
+      return true;
+    }
+    return false;
+  };
+
+  const matchingAssignments = roleAssignments.filter(matchesAssignment);
+
+  if (matchingAssignments.length === 0) {
     return {
       isMasterAdmin: false,
       appRole: 'member',
@@ -209,31 +344,55 @@ export function resolveEffectiveAccess(params: {
     };
   }
 
-  const perms = activeAssignment.permissions;
+  const primaryAssignment = matchingAssignments[0];
+  // Merge permissions from any active matching assignments, NEVER allowing manage_roles for non-Super-Admin
+  const mergedPermsSet = new Set<PermissionKey>();
+  matchingAssignments.forEach((a) => {
+    a.permissions.forEach((p) => {
+      if (p !== 'manage_roles') {
+        mergedPermsSet.add(p);
+      }
+    });
+  });
+
+  const perms = Array.from(mergedPermsSet);
+  if (perms.length === 0) {
+    return {
+      isMasterAdmin: false,
+      appRole: 'member',
+      userRole: 'member',
+      permissions: [],
+      assignment: null,
+    };
+  }
+
   const hasAdminSpacePerm = perms.some((p) =>
     [
+      'manage_monthly_tracking',
+      'manage_generation_tracking',
+      'manage_complaints',
+      'edit_member_contacts',
+      'register_new_members',
       'view_dashboard',
       'record_payments',
       'manage_members',
       'view_payment_lists',
       'send_reminders',
-      'manage_complaints',
       'manage_settings',
-      'manage_roles',
     ].includes(p)
   );
 
   const userRole: UserRole =
-    activeAssignment.role === 'family_head' && !hasAdminSpacePerm
+    primaryAssignment.role === 'family_head' && !hasAdminSpacePerm
       ? 'family_head'
       : 'admin';
 
   return {
     isMasterAdmin: false,
-    appRole: activeAssignment.role,
+    appRole: primaryAssignment.role === 'super_admin' ? 'co_admin' : primaryAssignment.role,
     userRole,
     permissions: perms,
-    assignment: activeAssignment,
+    assignment: primaryAssignment,
   };
 }
 
@@ -243,7 +402,65 @@ export function hasAppPermission(
   isMasterAdmin: boolean
 ): boolean {
   if (isMasterAdmin) return true;
+  if (key === 'manage_roles') return false;
   return permissions.includes(key);
+}
+
+// Granular responsibility checks
+export function canTrackMonthly(access: {
+  isMasterAdmin?: boolean;
+  permissions?: PermissionKey[];
+}): boolean {
+  if (access.isMasterAdmin) return true;
+  const p = access.permissions || [];
+  return (
+    p.includes('manage_monthly_tracking') ||
+    p.includes('view_payment_lists') ||
+    p.includes('send_reminders')
+  );
+}
+
+export function canTrackGeneration(access: {
+  isMasterAdmin?: boolean;
+  permissions?: PermissionKey[];
+}): boolean {
+  if (access.isMasterAdmin) return true;
+  const p = access.permissions || [];
+  return p.includes('manage_generation_tracking') || p.includes('view_payment_lists');
+}
+
+export function canHandleComplaints(access: {
+  isMasterAdmin?: boolean;
+  permissions?: PermissionKey[];
+}): boolean {
+  if (access.isMasterAdmin) return true;
+  return Boolean(access.permissions?.includes('manage_complaints'));
+}
+
+export function canEditMemberContacts(access: {
+  isMasterAdmin?: boolean;
+  permissions?: PermissionKey[];
+}): boolean {
+  if (access.isMasterAdmin) return true;
+  const p = access.permissions || [];
+  return p.includes('edit_member_contacts') || p.includes('manage_members');
+}
+
+export function canRegisterNewMembers(access: {
+  isMasterAdmin?: boolean;
+  permissions?: PermissionKey[];
+}): boolean {
+  if (access.isMasterAdmin) return true;
+  const p = access.permissions || [];
+  return p.includes('register_new_members') || p.includes('manage_members');
+}
+
+export function canFullManageMembers(access: {
+  isMasterAdmin?: boolean;
+  permissions?: PermissionKey[];
+}): boolean {
+  if (access.isMasterAdmin) return true;
+  return Boolean(access.permissions?.includes('manage_members'));
 }
 
 export function canSendPaymentReminders(params: {
@@ -252,8 +469,12 @@ export function canSendPaymentReminders(params: {
   permissions?: PermissionKey[];
 }): boolean {
   if (params.isMasterAdmin) return true;
-  if (params.appRole === 'secretary' || params.appRole === 'co_admin') return true;
-  return Boolean(params.permissions?.includes('send_reminders'));
+  const p = params.permissions || [];
+  return (
+    p.includes('manage_monthly_tracking') ||
+    p.includes('manage_generation_tracking') ||
+    p.includes('send_reminders')
+  );
 }
 
 export function getAllowedTabsForAccess(
@@ -270,6 +491,7 @@ export function getAllowedTabsForAccess(
       'contributions',
       'unpaid',
       'reminders',
+      'complaints',
       'leadership',
       'corrections',
       'automations',
@@ -285,32 +507,43 @@ export function getAllowedTabsForAccess(
   const tabs = new Set<string>();
   const has = (k: PermissionKey) => access.permissions.includes(k);
 
+  // Full Financial Dashboard (ONLY if explicitly granted view_dashboard)
   if (has('view_dashboard')) {
     tabs.add('dashboard');
     tabs.add('leadership');
   }
+
+  // #3 Complaints & Appeals -> strictly isolated 'complaints' tab (NEVER leaks 'dashboard')
+  if (has('manage_complaints')) {
+    tabs.add('complaints');
+  }
+
+  // #1 Monthly Tracking & #2 Generation Tracking -> scoped unpaid lists, reminders, and scoped family-head reports
+  if (canTrackMonthly(access) || canTrackGeneration(access)) {
+    tabs.add('unpaid');
+    tabs.add('reminders');
+    tabs.add('heads');
+  }
+
+  // Family Heads full portal if explicitly granted
+  if (has('manage_family_heads')) {
+    tabs.add('heads');
+  }
+
+  // #4 Contact updater & #5 New member registrar -> scoped 'members' tab
+  if (canEditMemberContacts(access) || canRegisterNewMembers(access)) {
+    tabs.add('members');
+  }
+
   if (has('manage_members')) {
     tabs.add('members');
     tabs.add('tree');
   }
+
   if (has('record_payments')) {
     tabs.add('contributions');
   }
-  if (has('view_payment_lists')) {
-    tabs.add('unpaid');
-  }
-  if (canSendPaymentReminders(access)) {
-    tabs.add('reminders');
-  }
-  if (has('manage_family_heads')) {
-    tabs.add('heads');
-  }
-  if (has('manage_roles')) {
-    tabs.add('roles');
-  }
-  if (has('manage_complaints') && !tabs.has('dashboard')) {
-    tabs.add('dashboard');
-  }
+
   if (hasMemberProfile) {
     tabs.add('portal');
   }
@@ -320,14 +553,11 @@ export function getAllowedTabsForAccess(
 
 export function getDefaultLandingTab(access: EffectiveAccess): string {
   if (access.isMasterAdmin) return 'dashboard';
-  if (access.permissions.includes('view_dashboard') || access.permissions.includes('manage_complaints')) {
-    return 'dashboard';
-  }
+  if (access.permissions.includes('view_dashboard')) return 'dashboard';
+  if (access.permissions.includes('manage_complaints')) return 'complaints';
   if (access.permissions.includes('record_payments')) return 'contributions';
-  if (access.permissions.includes('manage_members')) return 'members';
-  if (access.permissions.includes('view_payment_lists')) return 'unpaid';
-  if (canSendPaymentReminders(access)) return 'reminders';
+  if (canTrackMonthly(access) || canTrackGeneration(access)) return 'unpaid';
+  if (canEditMemberContacts(access) || canRegisterNewMembers(access)) return 'members';
   if (access.permissions.includes('manage_family_heads')) return 'heads';
-  if (access.permissions.includes('manage_roles')) return 'roles';
   return 'portal';
 }

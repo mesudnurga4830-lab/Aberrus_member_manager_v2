@@ -43,7 +43,7 @@ service cloud.firestore {
     function isValidRoleAssignment(data) {
       return data.keys().hasAll(['id', 'memberName', 'role', 'permissions', 'status', 'grantedByEmail', 'grantedAt'])
         && data.keys().hasOnly([
-          'id', 'memberId', 'memberName', 'phone', 'email', 'authEmail', 'authUid',
+          'id', 'memberId', 'memberName', 'phone', 'email', 'authEmail', 'authUid', 'authMethod',
           'role', 'roleLabel', 'permissions', 'status',
           'grantedByEmail', 'grantedByName', 'grantedAt',
           'revokedAt', 'revokedByEmail', 'notes', 'updatedAt'
@@ -52,8 +52,11 @@ service cloud.firestore {
         && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120
         && data.role in ['super_admin', 'co_admin', 'finance_officer', 'secretary', 'family_head', 'member']
         && data.status in ['active', 'revoked']
+        && (!('authMethod' in data) || data.authMethod in ['phone', 'email', 'both'])
         && data.permissions is list && data.permissions.size() <= 20
         && data.permissions.hasOnly([
+          'manage_monthly_tracking', 'manage_generation_tracking',
+          'edit_member_contacts', 'register_new_members',
           'view_dashboard', 'record_payments', 'manage_members', 'view_payment_lists',
           'send_reminders', 'manage_complaints', 'manage_family_heads', 'manage_settings', 'manage_roles'
         ])
@@ -109,30 +112,30 @@ service cloud.firestore {
       allow get: if true;
     }
 
-    // Hardened Role Assignments (RBAC)
+    // Hardened Role Assignments (RBAC) — Count, Grant, Revoke, Restore strictly Super Admin only
     match /roleAssignments/{assignmentId} {
-      allow get: if isValidId(assignmentId) && (isRoleManager() || isOwnRoleAssignment(resource.data));
-      allow list: if isRoleManager() || isOwnRoleAssignment(resource.data);
-      allow create: if isRoleManager()
+      allow get: if isValidId(assignmentId) && (isMasterAdmin() || isOwnRoleAssignment(resource.data));
+      allow list: if isMasterAdmin() || isOwnRoleAssignment(resource.data);
+      allow create: if isMasterAdmin()
         && isValidId(assignmentId)
         && isValidRoleAssignment(incoming())
-        && (isMasterAdmin() || (incoming().role != 'super_admin' && !('manage_roles' in incoming().permissions)));
-      allow update: if isRoleManager()
+        && incoming().role != 'super_admin'
+        && !('manage_roles' in incoming().permissions);
+      allow update: if isMasterAdmin()
         && isValidId(assignmentId)
         && isValidRoleAssignment(incoming())
         && incoming().id == existing().id
         && incoming().grantedAt == existing().grantedAt
-        && (isMasterAdmin() || (incoming().role != 'super_admin' && !('manage_roles' in incoming().permissions)));
-      allow delete: if isRoleManager()
+        && incoming().role != 'super_admin'
+        && !('manage_roles' in incoming().permissions);
+      allow delete: if isMasterAdmin()
         && isValidId(assignmentId)
-        && (isMasterAdmin() || existing().role != 'super_admin');
+        && existing().role != 'super_admin';
     }
 
-    // Delegated role managers marker (controlled strictly by Master Admin)
+    // Legacy roleManagers marker (strictly locked to Master Admin only)
     match /roleManagers/{uid} {
-      allow get: if isSignedIn() && (isMasterAdmin() || request.auth.uid == uid);
-      allow list: if isMasterAdmin();
-      allow create, update, delete: if isMasterAdmin();
+      allow get, list, create, update, delete: if isMasterAdmin();
     }
 
     // Members collection

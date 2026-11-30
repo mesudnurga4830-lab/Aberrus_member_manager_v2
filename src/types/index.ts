@@ -247,15 +247,21 @@ export type AppRoleType =
   | 'member';
 
 export type PermissionKey =
+  | 'manage_monthly_tracking'
+  | 'manage_generation_tracking'
+  | 'manage_complaints'
+  | 'edit_member_contacts'
+  | 'register_new_members'
   | 'view_dashboard'
   | 'record_payments'
   | 'manage_members'
   | 'view_payment_lists'
   | 'send_reminders'
-  | 'manage_complaints'
   | 'manage_family_heads'
   | 'manage_settings'
   | 'manage_roles';
+
+export type RoleAuthMethod = 'phone' | 'email' | 'both';
 
 export interface RoleAssignment {
   id: string;
@@ -265,6 +271,7 @@ export interface RoleAssignment {
   email?: string;
   authEmail?: string;
   authUid?: string;
+  authMethod?: RoleAuthMethod;
   role: AppRoleType;
   roleLabel?: string;
   permissions: PermissionKey[];

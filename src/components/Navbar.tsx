@@ -54,6 +54,7 @@ interface NavbarProps {
   onMarkAllComplaintsRead?: (ids: string[]) => void;
   onViewAllComplaints?: () => void;
   appRole?: AppRoleType;
+  roleLabel?: string;
   permissions?: PermissionKey[];
   isMasterAdmin?: boolean;
   allowedTabs?: string[];
@@ -77,6 +78,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onMarkAllComplaintsRead,
   onViewAllComplaints,
   appRole,
+  roleLabel,
   permissions = [],
   isMasterAdmin = false,
   allowedTabs,
@@ -183,6 +185,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         return isEn ? 'Data Corrections' : 'የመረጃ ማስተካከያ';
       case 'automations':
         return isEn ? 'Automations & Telegram' : 'ቴሌግራም አውቶሜሽን';
+      case 'complaints':
+        return isEn ? 'Complaints & Appeals' : 'የአባላት ቅሬታ እና አቤቱታ';
       case 'roles':
         return isEn ? 'Role Management' : 'የሚና እና ፍቃድ አስተዳደር';
       case 'online_users':
@@ -200,6 +204,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'contributions', label: isEn ? 'Payments' : 'ክፍያዎች', icon: CreditCard },
     { id: 'unpaid', label: isEn ? 'Status Lists' : 'የከፈሉ/ያልከፈሉ', icon: ListChecks },
     { id: 'reminders', label: isEn ? 'Reminders' : 'ማሳሰቢያ', icon: BellRing },
+    { id: 'complaints', label: isEn ? 'Complaints' : 'ቅሬታዎች', icon: MessageSquareWarning },
     { id: 'roles', label: isEn ? 'Roles' : 'ሚናዎች', icon: UserCog },
     { id: 'online_users', label: isEn ? 'Online Users' : 'ተጠቃሚዎች ክትትል', icon: Activity },
   ];
@@ -225,6 +230,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       ? navItems.filter((item) => allowedTabs.includes(item.id))
       : navItems.filter((item) => item.id !== 'roles' || isMasterAdmin)
   )
+    .filter((item) => item.id !== 'roles' || isMasterAdmin)
     .filter((item) => item.id !== 'online_users' || isMasterAdmin)
     .filter((item) => item.id !== 'reminders' || hasRemindersAccess);
 
@@ -232,8 +238,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const canSeeComplaintBell =
     userRole === 'admin' &&
     (isMasterAdmin ||
-      hasAppPermission(permissions, 'manage_complaints', isMasterAdmin) ||
-      hasAppPermission(permissions, 'view_dashboard', isMasterAdmin));
+      hasAppPermission(permissions, 'manage_complaints', isMasterAdmin));
 
   return (
     <header className="sticky top-0 z-50 bg-[#1B5E20] text-white border-b-2 border-[#FFD700] shadow-md no-print">
@@ -468,7 +473,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                         className="w-full py-2 px-3 rounded-xl bg-[#1B5E20] hover:bg-[#144818] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                       >
                         <span>
-                          {isEn ? 'Open Complaints Panel' : 'ሁሉንም ቅሬታዎች በዳሽቦርድ እይ'}
+                          {isEn ? 'Open Complaints Panel' : 'ሁሉንም ቅሬታዎች ክፈት'}
                         </span>
                         <ArrowRight className="w-3.5 h-3.5 text-[#FFD700]" />
                       </button>
@@ -504,10 +509,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <span className="font-bold text-white block leading-tight max-w-[120px] truncate">
                   {activeMemberName || (userRole === 'admin' ? 'አስተዳዳሪ' : 'የአበሩስ አባል')}
                 </span>
-                <span className="text-[10px] text-[#FFD700] font-semibold uppercase tracking-wider block">
+                <span className="text-[10px] text-[#FFD700] font-semibold uppercase tracking-wider block truncate max-w-[150px]">
                   {getRoleDisplayLabel(
                     appRole || (isMasterAdmin ? 'super_admin' : userRole === 'admin' ? 'co_admin' : userRole === 'family_head' ? 'family_head' : 'member'),
-                    lang
+                    lang,
+                    roleLabel
                   )}
                 </span>
               </div>
@@ -531,6 +537,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 {visibleNavItems.map((item) => {
                   const isActive = currentTab === item.id;
                   const showOnlineBadge = item.id === 'online_users' && isMasterAdmin && typeof onlineUsersCount === 'number';
+                  const showComplaintBadge = item.id === 'complaints' && unreadComplaints.length > 0;
                   return (
                     <button
                       key={item.id}
@@ -545,6 +552,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                       {showOnlineBadge && (
                         <span className="px-1.5 py-0.2 rounded-full bg-[#1DAB61] text-[#042116] font-mono text-[10px] font-black tabular-nums">
                           {onlineUsersCount}
+                        </span>
+                      )}
+                      {showComplaintBadge && (
+                        <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white font-mono text-[10px] font-black tabular-nums">
+                          {unreadComplaints.length}
                         </span>
                       )}
                     </button>

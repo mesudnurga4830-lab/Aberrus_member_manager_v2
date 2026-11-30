@@ -114,10 +114,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const canViewDashboard = can('view_dashboard');
   const canRecordPayments = can('record_payments');
   const canManageMembers = can('manage_members');
+  const canRegisterMembers = canManageMembers || can('register_new_members');
+  const canEditContacts = canManageMembers || can('edit_member_contacts');
   const canViewPaymentLists = can('view_payment_lists');
+  const canTrackMonthlyFlag = can('manage_monthly_tracking') || canViewPaymentLists || can('send_reminders');
+  const canTrackGenerationFlag = can('manage_generation_tracking') || canViewPaymentLists;
   const canManageComplaints = can('manage_complaints');
   const canManageFamilyHeads = can('manage_family_heads');
-  const canManageRoles = can('manage_roles');
+  const canManageRoles = isMasterAdmin && can('manage_roles');
   const [searchQuery, setSearchQuery] = React.useState('');
   const [previewSlipUrl, setPreviewSlipUrl] = React.useState<string | null>(null);
   const [processingPendingId, setProcessingPendingId] = React.useState<string | null>(null);
@@ -349,7 +353,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                         </button>
                       )}
 
-                      {onNavigateToFamily && (
+                      {onNavigateToFamily && (canManageFamilyHeads || canTrackMonthlyFlag || canTrackGenerationFlag) && (
                         <button
                           type="button"
                           onClick={() => {
@@ -364,7 +368,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                         </button>
                       )}
 
-                      {onOpenPaymentManager && (
+                      {onOpenPaymentManager && canRecordPayments && (
                         <button
                           type="button"
                           onClick={() => {
@@ -474,7 +478,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 <span>ክፍያ መዝግብ</span>
               </button>
             )}
-            {canManageMembers && (
+            {canRegisterMembers && (
               <button
                 onClick={onOpenAddMember}
                 className="px-4 py-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-semibold text-xs border border-white/20 transition-all cursor-pointer flex items-center gap-1.5"
@@ -516,10 +520,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 <span>የክፍፍል ክፍያ (Batch)</span>
               </button>
             )}
-            {canViewPaymentLists && (
+            {(canTrackMonthlyFlag || canTrackGenerationFlag) && (
               <button
                 onClick={() =>
-                  onNavigatePaymentLists ? onNavigatePaymentLists('ወርሃዊ') : onNavigateTab('unpaid')
+                  onNavigatePaymentLists
+                    ? onNavigatePaymentLists(canTrackMonthlyFlag ? 'ወርሃዊ' : 'ትውልድ')
+                    : onNavigateTab('unpaid')
                 }
                 className="px-3.5 py-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-semibold text-xs border border-white/20 transition-all cursor-pointer flex items-center gap-1.5"
               >
@@ -573,7 +579,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </span>
         </div>
 
-        {onOpenPaymentManager && (
+        {onOpenPaymentManager && canRecordPayments && (
           <button
             type="button"
             onClick={() => onOpenPaymentManager(undefined, 'add')}
@@ -629,15 +635,19 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <strong className="text-[#212121]">{unpaidMembersCount}</strong> አባላት አልከፈሉም
             </p>
           </div>
-          <button
-            onClick={() =>
-              onNavigatePaymentLists ? onNavigatePaymentLists('ወርሃዊ') : onNavigateTab('unpaid')
-            }
-            className="mt-3 text-[11px] font-bold text-[#F44336] hover:underline flex items-center justify-between cursor-pointer"
-          >
-            <span>የከፈሉና ያልከፈሉ ስም ዝርዝር</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
+          {(canTrackMonthlyFlag || canTrackGenerationFlag) && (
+            <button
+              onClick={() =>
+                onNavigatePaymentLists
+                  ? onNavigatePaymentLists(canTrackMonthlyFlag ? 'ወርሃዊ' : 'ትውልድ')
+                  : onNavigateTab('unpaid')
+              }
+              className="mt-3 text-[11px] font-bold text-[#F44336] hover:underline flex items-center justify-between cursor-pointer"
+            >
+              <span>የከፈሉና ያልከፈሉ ስም ዝርዝር</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {/* KPI 3: ጠቅላላ አባላት */}
@@ -656,13 +666,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               በ4 ትውልዶች ውስጥ (3ኛ - 6ኛ)
             </p>
           </div>
-          <button
-            onClick={() => onNavigateTab('members')}
-            className="mt-3 text-[11px] font-bold text-[#1B5E20] hover:underline flex items-center justify-between cursor-pointer"
-          >
-            <span>የአባላት ማውጫ</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
+          {(canManageMembers || canEditContacts || canRegisterMembers) && (
+            <button
+              onClick={() => onNavigateTab('members')}
+              className="mt-3 text-[11px] font-bold text-[#1B5E20] hover:underline flex items-center justify-between cursor-pointer"
+            >
+              <span>የአባላት ማውጫ</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {/* KPI 4: ቤተሰቦች ብዛት */}
@@ -681,13 +693,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               FA001 እስከ FA025
             </p>
           </div>
-          <button
-            onClick={() => onNavigateTab('tree')}
-            className="mt-3 text-[11px] font-bold text-[#1B5E20] hover:underline flex items-center justify-between cursor-pointer"
-          >
-            <span>የቤተሰብ ዛፍ እይ</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
+          {canManageMembers && (
+            <button
+              onClick={() => onNavigateTab('tree')}
+              className="mt-3 text-[11px] font-bold text-[#1B5E20] hover:underline flex items-center justify-between cursor-pointer"
+            >
+              <span>የቤተሰብ ዛፍ እይ</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -721,13 +735,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onNavigateTab('contributions')}
-              className="px-3.5 py-2 rounded-xl bg-white hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-bold transition-colors cursor-pointer shrink-0 self-start sm:self-center"
-            >
-              በዝርዝር መዝገብ እይ →
-            </button>
+            {canRecordPayments && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('contributions')}
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-bold transition-colors cursor-pointer shrink-0 self-start sm:self-center"
+              >
+                በዝርዝር መዝገብ እይ →
+              </button>
+            )}
           </div>
 
           <div className="overflow-x-auto bg-white rounded-2xl border border-amber-200">
@@ -898,29 +914,35 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 <span>በቴሌግራም ማሳሰቢያ ላክ</span>
               </button>
             )}
-            <button
-              onClick={() =>
-                onNavigatePaymentLists ? onNavigatePaymentLists('ወርሃዊ') : onNavigateTab('unpaid')
-              }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 font-bold text-xs transition-colors cursor-pointer"
-            >
-              <ListChecks className="w-3.5 h-3.5 text-emerald-800" />
-              <span>የከፈሉ/ያልከፈሉ ስም ዝርዝር</span>
-            </button>
-            <button
-              onClick={() => onNavigateTab('contributions')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 font-semibold text-xs transition-colors cursor-pointer"
-            >
-              <span>የወሩን ክፍያዎች እይ</span>
-              <ChevronRight className="w-3.5 h-3.5 text-neutral-600" />
-            </button>
-            <button
-              onClick={onOpenRecordPayment}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-700 text-white font-bold text-xs transition-colors shadow-2xs cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5 text-amber-300" />
-              <span>ክፍያ መዝግብ</span>
-            </button>
+            {canTrackMonthlyFlag && (
+              <button
+                onClick={() =>
+                  onNavigatePaymentLists ? onNavigatePaymentLists('ወርሃዊ') : onNavigateTab('unpaid')
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 font-bold text-xs transition-colors cursor-pointer"
+              >
+                <ListChecks className="w-3.5 h-3.5 text-emerald-800" />
+                <span>የከፈሉ/ያልከፈሉ ስም ዝርዝር</span>
+              </button>
+            )}
+            {canRecordPayments && (
+              <button
+                onClick={() => onNavigateTab('contributions')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 font-semibold text-xs transition-colors cursor-pointer"
+              >
+                <span>የወሩን ክፍያዎች እይ</span>
+                <ChevronRight className="w-3.5 h-3.5 text-neutral-600" />
+              </button>
+            )}
+            {canRecordPayments && (
+              <button
+                onClick={onOpenRecordPayment}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-700 text-white font-bold text-xs transition-colors shadow-2xs cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 text-amber-300" />
+                <span>ክፍያ መዝግብ</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1083,15 +1105,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-            <button
-              onClick={() =>
-                onNavigatePaymentLists ? onNavigatePaymentLists('ትውልድ') : onNavigateTab('unpaid')
-              }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 font-bold text-xs transition-colors cursor-pointer"
-            >
-              <ListChecks className="w-3.5 h-3.5 text-amber-800" />
-              <span>የከፈሉ/ያልከፈሉ ስም ዝርዝር</span>
-            </button>
+            {canTrackGenerationFlag && (
+              <button
+                onClick={() =>
+                  onNavigatePaymentLists ? onNavigatePaymentLists('ትውልድ') : onNavigateTab('unpaid')
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 font-bold text-xs transition-colors cursor-pointer"
+              >
+                <ListChecks className="w-3.5 h-3.5 text-amber-800" />
+                <span>የከፈሉ/ያልከፈሉ ስም ዝርዝር</span>
+              </button>
+            )}
             <button
               onClick={onOpenPrintReport}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold text-xs transition-colors cursor-pointer"
@@ -1099,13 +1123,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <Printer className="w-3.5 h-3.5" />
               <span>የትውልድ ሪፖርት</span>
             </button>
-            <button
-              onClick={() => onNavigateTab('contributions')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B5E20] hover:bg-[#144818] text-white font-bold text-xs transition-colors shadow-2xs cursor-pointer"
-            >
-              <span>ዝርዝር ክፍያዎችን እይ</span>
-              <ChevronRight className="w-3.5 h-3.5 text-[#FFD700]" />
-            </button>
+            {canRecordPayments && (
+              <button
+                onClick={() => onNavigateTab('contributions')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B5E20] hover:bg-[#144818] text-white font-bold text-xs transition-colors shadow-2xs cursor-pointer"
+              >
+                <span>ዝርዝር ክፍያዎችን እይ</span>
+                <ChevronRight className="w-3.5 h-3.5 text-[#FFD700]" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -1266,12 +1292,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         <div className="lg:col-span-2 bg-white p-5 rounded-2xl border border-neutral-200/80 shadow-xs space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-neutral-100">
             <h3 className="font-bold text-sm text-neutral-900">የቅርብ ጊዜ የተመዘገቡ ክፍያዎች</h3>
-            <button
-              onClick={() => onNavigateTab('contributions')}
-              className="text-xs font-semibold text-emerald-800 hover:text-emerald-950"
-            >
-              ሁሉንም እይ ({contributions.length}) →
-            </button>
+            {canRecordPayments && (
+              <button
+                onClick={() => onNavigateTab('contributions')}
+                className="text-xs font-semibold text-emerald-800 hover:text-emerald-950 cursor-pointer"
+              >
+                ሁሉንም እይ ({contributions.length}) →
+              </button>
+            )}
           </div>
 
           <div className="overflow-x-auto">

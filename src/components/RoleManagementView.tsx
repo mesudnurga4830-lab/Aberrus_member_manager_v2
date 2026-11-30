@@ -21,11 +21,17 @@ import {
   Check,
   X,
   Lock,
+  ChevronDown,
+  ChevronUp,
+  Smartphone,
 } from 'lucide-react';
-import { AppRoleType, Member, PermissionKey, RoleAssignment } from '../types';
+import { AppRoleType, Member, PermissionKey, RoleAssignment, RoleAuthMethod } from '../types';
 import {
-  ALL_PERMISSIONS,
+  ADVANCED_ADMIN_PERMISSIONS,
   ROLE_PRESETS,
+  SEPARATED_RESPONSIBILITIES,
+  deriveCustomRoleLabelFromPermissions,
+  getPermissionDisplayLabel,
   getRoleDisplayLabel,
 } from '../utils/roles';
 import {
@@ -48,6 +54,30 @@ interface RoleManagementViewProps {
   lang?: 'am' | 'en';
 }
 
+function getAuthMethodBadge(method?: RoleAuthMethod, phone?: string, email?: string) {
+  const resolved: RoleAuthMethod =
+    method || (phone && email ? 'both' : email && !phone ? 'email' : 'phone');
+  if (resolved === 'phone') {
+    return {
+      id: 'phone' as RoleAuthMethod,
+      label: '📱 በስልክ ብቻ',
+      cls: 'bg-[#1DAB61]/15 text-[#155544] border-[#417E38]/40',
+    };
+  }
+  if (resolved === 'email') {
+    return {
+      id: 'email' as RoleAuthMethod,
+      label: '📧 በGmail ብቻ',
+      cls: 'bg-[#5A8FBB]/20 text-[#0F2438] border-[#517DA2]/45',
+    };
+  }
+  return {
+    id: 'both' as RoleAuthMethod,
+    label: '📱+📧 በስልክ + Gmail',
+    cls: 'bg-[#83257B]/12 text-[#83257B] border-[#83257B]/40',
+  };
+}
+
 export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
   members,
   currentUserEmail,
@@ -64,16 +94,19 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
 
   // Form state
   const [editingAssignment, setEditingAssignment] = useState<RoleAssignment | null>(null);
-  const [targetSource, setTargetSource] = useState<'member' | 'email'>('member');
+  const [targetSource, setTargetSource] = useState<'member' | 'manual'>('member');
+  const [authMethod, setAuthMethod] = useState<RoleAuthMethod>('both');
   const [memberSearch, setMemberSearch] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState('');
   const [customName, setCustomName] = useState('');
   const [customEmail, setCustomEmail] = useState('');
   const [customPhone, setCustomPhone] = useState('');
-  const [selectedRole, setSelectedRole] = useState<AppRoleType>('co_admin');
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('monthly_tracker');
+  const [selectedRole, setSelectedRole] = useState<AppRoleType>('secretary');
   const [selectedPermissions, setSelectedPermissions] = useState<PermissionKey[]>([
-    ...ROLE_PRESETS[0].defaultPermissions,
+    'manage_monthly_tracking',
   ]);
+  const [showAdvancedPerms, setShowAdvancedPerms] = useState(false);
   const [notes, setNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [formFeedback, setFormFeedback] = useState<{
@@ -88,7 +121,14 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  // Strictly subscribe ONLY when authenticated user is the Master Admin
   useEffect(() => {
+    if (!isMasterAdmin) {
+      setAssignments([]);
+      setIsLoading(false);
+      return;
+    }
+
     setIsLoading(true);
     setLoadError(null);
     const unsub = subscribeToAllRoleAssignments(
@@ -107,7 +147,7 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
       }
     );
     return () => unsub();
-  }, [isEn]);
+  }, [isMasterAdmin, isEn]);
 
   const sortedMembers = useMemo(() => {
     return [...members].sort((a, b) => a.fullName.localeCompare(b.fullName));
@@ -115,7 +155,7 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
 
   const filteredMemberOptions = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
-    if (!q) return sortedMembers.slice(0, 120);
+    if (!q) return sortedMembers.slice(0, 150);
     return sortedMembers
       .filter(
         (m) =>
@@ -124,13 +164,27 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
           (m.phone && m.phone.toLowerCase().includes(q)) ||
           (m.familyName && m.familyName.toLowerCase().includes(q))
       )
-      .slice(0, 120);
+      .slice(0, 150);
   }, [sortedMembers, memberSearch]);
 
   const selectedMember = useMemo(
     () => members.find((m) => m.id === selectedMemberId) || null,
     [members, selectedMemberId]
   );
+
+  // When a member is picked in create mode, prefill phone & choose sensible default authMethod
+  const handleSelectDirectoryMember = (memId: string) => {
+    setSelectedMemberId(memId);
+    const mem = members.find((m) => m.id === memId);
+    if (mem) {
+      setCustomName(mem.fullName || '');
+      const phone = mem.phone || mem.phoneNumber || '';
+      setCustomPhone(phone);
+      if (phone && !customEmail) {
+        setAuthMethod('phone');
+      }
+    }
+  };
 
   const activeCount = useMemo(
     () => assignments.filter((a) => a.status === 'active').length,
@@ -151,37 +205,56 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
         (a.memberId && a.memberId.toLowerCase().includes(q)) ||
         (a.phone && a.phone.toLowerCase().includes(q)) ||
         (a.email && a.email.toLowerCase().includes(q)) ||
-        getRoleDisplayLabel(a.role, 'am').toLowerCase().includes(q)
+        (a.roleLabel && a.roleLabel.toLowerCase().includes(q)) ||
+        getRoleDisplayLabel(a.role, 'am', a.roleLabel).toLowerCase().includes(q)
       );
     });
   }, [assignments, statusFilter, listSearch]);
 
-  const handleSelectPreset = (role: AppRoleType) => {
-    setSelectedRole(role);
-    const preset = ROLE_PRESETS.find((p) => p.role === role);
-    if (preset) {
-      setSelectedPermissions(
-        preset.defaultPermissions.filter((p) => isMasterAdmin || p !== 'manage_roles')
-      );
+  const inferRoleFromPermissions = (perms: PermissionKey[]): AppRoleType => {
+    if (perms.includes('view_dashboard') && perms.includes('manage_members')) return 'co_admin';
+    if (perms.includes('manage_generation_tracking') && !perms.includes('manage_monthly_tracking')) {
+      return 'finance_officer';
+    }
+    if (perms.includes('manage_family_heads') && perms.length === 1) return 'family_head';
+    return 'secretary';
+  };
+
+  const handleSelectPreset = (presetId: string) => {
+    const preset = ROLE_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setSelectedPresetId(preset.id);
+    setSelectedRole(preset.role);
+    const filteredPerms = preset.defaultPermissions.filter((p) => p !== 'manage_roles');
+    setSelectedPermissions(filteredPerms);
+    if (filteredPerms.some((p) => ADVANCED_ADMIN_PERMISSIONS.some((adv) => adv.key === p))) {
+      setShowAdvancedPerms(true);
     }
   };
 
   const handleTogglePermission = (perm: PermissionKey) => {
-    if (perm === 'manage_roles' && !isMasterAdmin) return;
-    setSelectedPermissions((prev) =>
-      prev.includes(perm) ? prev.filter((p) => p !== perm) : [...prev, perm]
-    );
+    if (perm === 'manage_roles') return;
+    setSelectedPresetId('custom');
+    setSelectedPermissions((prev) => {
+      const next = prev.includes(perm) ? prev.filter((p) => p !== perm) : [...prev, perm];
+      setSelectedRole(inferRoleFromPermissions(next));
+      return next;
+    });
   };
 
   const resetForm = () => {
     setEditingAssignment(null);
+    setTargetSource('member');
+    setAuthMethod('both');
     setSelectedMemberId('');
     setMemberSearch('');
     setCustomName('');
     setCustomEmail('');
     setCustomPhone('');
-    setSelectedRole('co_admin');
-    setSelectedPermissions([...ROLE_PRESETS[0].defaultPermissions]);
+    setSelectedPresetId('monthly_tracker');
+    setSelectedRole('secretary');
+    setSelectedPermissions(['manage_monthly_tracking']);
+    setShowAdvancedPerms(false);
     setNotes('');
   };
 
@@ -191,18 +264,29 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
     if (assignment.memberId) {
       setTargetSource('member');
       setSelectedMemberId(assignment.memberId);
-      setCustomName(assignment.memberName);
-      setCustomEmail(assignment.email || '');
-      setCustomPhone(assignment.phone || '');
     } else {
-      setTargetSource('email');
+      setTargetSource('manual');
       setSelectedMemberId('');
-      setCustomName(assignment.memberName);
-      setCustomEmail(assignment.email || '');
-      setCustomPhone(assignment.phone || '');
     }
+    setCustomName(assignment.memberName || '');
+    setCustomEmail(assignment.email || '');
+    setCustomPhone(assignment.phone || '');
+    const inferredMethod: RoleAuthMethod =
+      assignment.authMethod ||
+      (assignment.phone && assignment.email
+        ? 'both'
+        : assignment.email && !assignment.phone
+        ? 'email'
+        : 'phone');
+    setAuthMethod(inferredMethod);
+
+    const cleanPerms = (assignment.permissions || []).filter((p) => p !== 'manage_roles');
     setSelectedRole(assignment.role === 'super_admin' ? 'co_admin' : assignment.role);
-    setSelectedPermissions(assignment.permissions || []);
+    setSelectedPermissions(cleanPerms);
+    setSelectedPresetId('custom');
+    if (cleanPerms.some((p) => ADVANCED_ADMIN_PERMISSIONS.some((adv) => adv.key === p))) {
+      setShowAdvancedPerms(true);
+    }
     setNotes(assignment.notes || '');
     formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -211,12 +295,20 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
     e.preventDefault();
     setFormFeedback(null);
 
+    if (!isMasterAdmin) {
+      setFormFeedback({
+        type: 'error',
+        text: 'ይህን ተግባር መፈጸም የሚችለው ዋናው አስተዳዳሪ (Super Admin) ብቻ ነው።',
+      });
+      return;
+    }
+
     if (selectedPermissions.length === 0) {
       setFormFeedback({
         type: 'error',
         text: isEn
-          ? 'Please select at least one permission.'
-          : 'እባክዎ ቢያንስ አንድ ፍቃድ (Permission) ይምረጡ።',
+          ? 'Please select at least one responsibility or permission.'
+          : 'እባክዎ ቢያንስ አንድ የሀላፊነት ክፍል (1–5) ወይም ፍቃድ ይምረጡ።',
       });
       return;
     }
@@ -240,23 +332,35 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
       }
       resolvedMemberId = mem?.id || editingAssignment?.memberId || '';
       resolvedName = mem?.fullName || editingAssignment?.memberName || customName.trim();
-      resolvedPhone = normalizePhoneNumber(mem?.phone || editingAssignment?.phone || '');
-      resolvedEmail = customEmail.trim().toLowerCase();
-      resolvedAuthUid = mem?.authUid || editingAssignment?.authUid || '';
+      const rawPhoneInput = customPhone.trim() || mem?.phone || editingAssignment?.phone || '';
+      resolvedPhone =
+        authMethod === 'email'
+          ? ''
+          : rawPhoneInput
+          ? normalizePhoneNumber(rawPhoneInput)
+          : '';
+      resolvedEmail = authMethod === 'phone' ? '' : customEmail.trim().toLowerCase();
 
-      if (!resolvedPhone && !resolvedEmail) {
-        setFormFeedback({
-          type: 'error',
-          text: isEn
-            ? 'Selected member has no registered phone number. Enter an email address too.'
-            : 'የተመረጠው አባል ስልክ ቁጥር የለውም። እባክዎ ስልክ በአባላት ዝርዝር ያስገቡ ወይም ኢሜይል ይጻፉ።',
-        });
-        return;
+      // Clear stale authUid if identity fields changed from original edit
+      if (
+        editingAssignment &&
+        ((resolvedPhone || '') !== (editingAssignment.phone || '') ||
+          (resolvedEmail || '') !== (editingAssignment.email || ''))
+      ) {
+        resolvedAuthUid = '';
+      } else if (!editingAssignment) {
+        resolvedAuthUid = mem?.authUid || '';
       }
     } else {
       resolvedName = customName.trim();
-      resolvedEmail = customEmail.trim().toLowerCase();
-      resolvedPhone = customPhone.trim() ? normalizePhoneNumber(customPhone.trim()) : '';
+      const rawPhoneInput = customPhone.trim();
+      resolvedPhone =
+        authMethod === 'email'
+          ? ''
+          : rawPhoneInput
+          ? normalizePhoneNumber(rawPhoneInput)
+          : '';
+      resolvedEmail = authMethod === 'phone' ? '' : customEmail.trim().toLowerCase();
 
       if (!resolvedName) {
         setFormFeedback({
@@ -265,28 +369,54 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
         });
         return;
       }
-      if (!resolvedEmail && !resolvedPhone) {
+
+      if (
+        editingAssignment &&
+        ((resolvedPhone || '') !== (editingAssignment.phone || '') ||
+          (resolvedEmail || '') !== (editingAssignment.email || ''))
+      ) {
+        resolvedAuthUid = '';
+      }
+    }
+
+    // Strict validation per chosen authMethod
+    if ((authMethod === 'phone' || authMethod === 'both') && !resolvedPhone) {
+      setFormFeedback({
+        type: 'error',
+        text: 'በስልክ ቁጥር ለመፍቀድ ትክክለኛ የስልክ ቁጥር (ለምሳሌ 0912345678) ማስገባት አለብዎት።',
+      });
+      return;
+    }
+
+    if (authMethod === 'phone' && resolvedPhone.replace(/\D/g, '').length < 9) {
+      setFormFeedback({
+        type: 'error',
+        text: 'የስልክ ቁጥሩ ትክክል አይደለም (ቢያንስ 9 ቁጥሮች ይኑሩት)።',
+      });
+      return;
+    }
+
+    if (authMethod === 'email' || authMethod === 'both') {
+      if (!resolvedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
         setFormFeedback({
           type: 'error',
-          text: isEn
-            ? 'Enter a Google/Gmail email or phone number.'
-            : 'እባክዎ የGoogle ኢሜይል ወይም ስልክ ቁጥር ያስገቡ።',
+          text: 'በGmail አካውንት ለመፍቀድ ትክክለኛ የኢሜይል አድራሻ (example@gmail.com) ያስገቡ።',
         });
         return;
       }
     }
 
-    if (resolvedEmail === MASTER_ADMIN.email.toLowerCase()) {
+    if (resolvedEmail && resolvedEmail === MASTER_ADMIN.email.toLowerCase()) {
       setFormFeedback({
         type: 'error',
-        text: 'ዋናው አስተዳዳሪ (Master Admin) አስቀድሞ ሁሉንም ፍቃድ ስላለው መቀየር አያስፈልግም።',
+        text: 'ዋናው አስተዳዳሪ (Super Admin) አስቀድሞ ሁሉንም ፍቃድ ስላለው መቀየር አያስፈልግም።',
       });
       return;
     }
 
-    const sanitizedPerms = selectedPermissions.filter(
-      (p) => isMasterAdmin || p !== 'manage_roles'
-    );
+    const sanitizedPerms = selectedPermissions.filter((p) => p !== 'manage_roles');
+    const derivedRole = inferRoleFromPermissions(sanitizedPerms);
+    const derivedLabel = deriveCustomRoleLabelFromPermissions(sanitizedPerms);
 
     const docId =
       editingAssignment?.id ||
@@ -296,26 +426,26 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
         phone: resolvedPhone || undefined,
       });
 
-    const authEmail = resolvedPhone
-      ? getDummyEmailFromPhone(resolvedPhone).toLowerCase()
-      : resolvedEmail;
+    const authEmail =
+      (authMethod === 'phone' || authMethod === 'both') && resolvedPhone
+        ? getDummyEmailFromPhone(resolvedPhone).toLowerCase()
+        : resolvedEmail;
 
     const payload: RoleAssignment = {
       id: docId,
       memberId: resolvedMemberId || undefined,
       memberName: resolvedName,
+      authMethod,
       phone: resolvedPhone || undefined,
       email: resolvedEmail || undefined,
       authEmail: authEmail || undefined,
       authUid: resolvedAuthUid || undefined,
-      role: selectedRole,
-      roleLabel: getRoleDisplayLabel(selectedRole, 'am'),
+      role: derivedRole === 'super_admin' ? 'co_admin' : derivedRole,
+      roleLabel: derivedLabel,
       permissions: sanitizedPerms,
       status: 'active',
-      grantedByEmail:
-        currentUserEmail || editingAssignment?.grantedByEmail || MASTER_ADMIN.email,
-      grantedByName:
-        currentUserName || editingAssignment?.grantedByName || MASTER_ADMIN.name,
+      grantedByEmail: MASTER_ADMIN.email,
+      grantedByName: currentUserName || MASTER_ADMIN.name,
       grantedAt: editingAssignment?.grantedAt || new Date().toISOString(),
       notes: notes.trim() || undefined,
     };
@@ -326,8 +456,8 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
       setFormFeedback({
         type: 'success',
         text: editingAssignment
-          ? `የ ${resolvedName} ሚና እና ፍቃዶች በተሳካ ሁኔታ ተዘምነዋል።`
-          : `ለ ${resolvedName} የ "${getRoleDisplayLabel(selectedRole, 'am')}" ፍቃድ በተሳካ ሁኔታ ተሰጥቷል።`,
+          ? `የ ${resolvedName} ፍቃድ (${derivedLabel}) በተሳካ ሁኔታ ተዘምኗል።`
+          : `ለ ${resolvedName} "${derivedLabel}" ፍቃድ በተሳካ ሁኔታ ተሰጥቷል። ከተፈቀደለት ውጪ ሌላ ክፍል አያይም።`,
       });
       resetForm();
     } catch (err: any) {
@@ -344,9 +474,10 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
   };
 
   const handleRevoke = async (assignment: RoleAssignment) => {
+    if (!isMasterAdmin) return;
     setBusyId(assignment.id);
     try {
-      await revokeRoleAssignmentInFirestore(assignment, currentUserEmail || undefined);
+      await revokeRoleAssignmentInFirestore(assignment, currentUserEmail || MASTER_ADMIN.email);
       setConfirmRevokeId(null);
       setFormFeedback({
         type: 'success',
@@ -364,12 +495,13 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
   };
 
   const handleRestore = async (assignment: RoleAssignment) => {
+    if (!isMasterAdmin) return;
     setBusyId(assignment.id);
     try {
       await restoreRoleAssignmentInFirestore(assignment);
       setFormFeedback({
         type: 'success',
-        text: `የ ${assignment.memberName} ፍቃድ እንደገና ነቅቷል።`,
+        text: `የ ${assignment.memberName} ፍቃድ እንደገና ተመልሷል (Restored)።`,
       });
     } catch (err) {
       console.error('[RoleManagementView] restore error:', err);
@@ -383,6 +515,7 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
   };
 
   const handleDelete = async (assignment: RoleAssignment) => {
+    if (!isMasterAdmin) return;
     setBusyId(assignment.id);
     try {
       await deleteRoleAssignmentFromFirestore(assignment);
@@ -405,6 +538,23 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
     }
   };
 
+  // Hard security guard in UI: only Super Admin can inspect, grant, revoke, or restore roles
+  if (!isMasterAdmin) {
+    return (
+      <div className="max-w-xl mx-auto my-12 bg-white rounded-3xl p-8 border-2 border-[#83257B]/40 shadow-md text-center space-y-3">
+        <div className="w-14 h-14 rounded-2xl bg-[#83257B]/10 text-[#83257B] flex items-center justify-center mx-auto">
+          <Lock className="w-7 h-7" />
+        </div>
+        <h2 className="text-lg font-extrabold text-neutral-950">
+          ይህ ገጽ ለሱፐር አድሚን ብቻ የተወሰነ ነው
+        </h2>
+        <p className="text-xs font-semibold text-neutral-700 leading-relaxed">
+          የተጠቃሚ ሚናዎችን መቁጠር፣ ፍቃድ መስጠት፣ ፍቃድ ማንሳት እና መመለስ የሚችለው ዋናው አስተዳዳሪ (Super Admin) ብቻ ነው።
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Header Banner */}
@@ -412,13 +562,13 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
         <div className="space-y-2">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white text-[#155544] text-xs font-extrabold shadow-xs">
             <ShieldCheck className="w-4 h-4" />
-            <span>የአባላት እና የአስተዳደር ሚና (Role Management)</span>
+            <span>የሱፐር አድሚን ብቻ — ሚና እና ፍቃድ መቆጣጠሪያ</span>
           </div>
           <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">
-            የተጠቃሚ ሚና እና ፍቃድ አስተዳደር (RBAC)
+            የሀላፊነት ክፍሎች መለያ እና ፍቃድ አስተዳደር
           </h2>
           <p className="text-xs sm:text-sm text-white font-semibold max-w-2xl leading-relaxed">
-            ለተመረጡ አባላት ወይም የስራ ሀላፊዎች የክፍያ፣ የአባላት፣ የቅሬታ ወይም የተባባሪ አስተዳዳሪ ፍቃድ ይስጡ፤ በፈለጉት ሰዓትም በአንድ ንክኪ ያንሱ (Revoke)።
+            5ቱን የስራ ክፍሎች በስልክ ቁጥር፣ በGmail አካውንት ወይም በሁለቱም ነጣጥለው ፍቃድ ይስጡ፤ ፍቃድ ያንሱ እና መልሰው ይስጡ። ፍቃድ የተሰጠው አባል ከተፈቀደለት ክፍል ውጪ ምንም ማየት አይችልም።
           </p>
         </div>
 
@@ -426,13 +576,13 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
         <div className="bg-[#155544]/90 border-2 border-[#5A8FBB] rounded-2xl p-4 min-w-[260px] space-y-1.5 shadow-sm">
           <div className="flex items-center gap-2 text-[#1DAB61] text-xs font-extrabold">
             <Crown className="w-4 h-4" />
-            <span>ዋና አስተዳዳሪ (የተጠበቀ)</span>
+            <span>ሱፐር አድሚን (ብቸኛ ባለስልጣን)</span>
           </div>
           <p className="text-sm font-extrabold text-white">{MASTER_ADMIN.name}</p>
           <p className="text-xs font-mono font-bold text-white">{MASTER_ADMIN.email}</p>
           <span className="inline-flex items-center gap-1 text-[11px] text-white font-bold bg-[#83257B] px-2.5 py-0.5 rounded-md">
             <Lock className="w-3 h-3" />
-            <span>ሁሉንም ፍቃድ ያለው · የማይነሳ</span>
+            <span>ሁሉንም የሚቆጣጠር · ፍቃድ ሰጪ እና አንሺ</span>
           </span>
         </div>
       </div>
@@ -490,10 +640,10 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
               <h3 className="text-base sm:text-lg font-extrabold text-[#155544]">
                 {editingAssignment
                   ? `የ ${editingAssignment.memberName} ሚና እና ፍቃድ ማስተካከያ`
-                  : 'አዲስ የሚና እና ፍቃድ መስጫ (Grant Role)'}
+                  : 'አዲስ የሀላፊነት ፍቃድ መስጫ (Grant Isolated Permission)'}
               </h3>
               <p className="text-xs font-semibold text-neutral-800">
-                ሰው ይምረጡ፣ ሚና ይወስኑ እና የሚፈቅዷቸውን ክፍሎች በቀላሉ ምልክት ያድርጉ።
+                1) ተጠቃሚ እና መግቢያ ዘዴ ይምረጡ (ስልክ / Gmail / ሁለቱም) · 2) የሀላፊነት ክፍል (1–5) ይምረጡ።
               </p>
             </div>
           </div>
@@ -528,11 +678,11 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
         )}
 
         <form onSubmit={handleSaveRole} className="space-y-6">
-          {/* Step 1: Select Person */}
+          {/* Step 1: Select Person & Authorization Method */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-extrabold text-[#155544] uppercase tracking-wide">
-                1. ተጠቃሚ ይምረጡ (Person to Authorize)
+                1. ተጠቃሚ እና የፍቃድ መግቢያ ዘዴ ይምረጡ
               </label>
 
               {!editingAssignment && (
@@ -550,17 +700,83 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setTargetSource('email')}
+                    onClick={() => {
+                      setTargetSource('manual');
+                      setSelectedMemberId('');
+                    }}
                     className={`px-3 py-1 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
-                      targetSource === 'email'
+                      targetSource === 'manual'
                         ? 'bg-[#517DA2] text-white shadow-2xs'
                         : 'text-[#0F2438] hover:text-[#517DA2]'
                     }`}
                   >
-                    በGoogle ኢሜይል / አዲስ
+                    በእጅ መሙያ / ከዝርዝር ውጪ
                   </button>
                 </div>
               )}
+            </div>
+
+            {/* 3-Way Authorization Method Selector */}
+            <div className="p-3.5 rounded-2xl bg-neutral-50 border border-[#517DA2]/35 space-y-2">
+              <span className="text-[11px] font-extrabold text-[#0F2438] block">
+                ፍቃዱ የሚሰጥበት መንገድ (Authorization Method)፦
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(
+                  [
+                    {
+                      id: 'phone' as RoleAuthMethod,
+                      label: 'በስልክ ቁጥር ብቻ',
+                      sub: 'በስልክ + PIN ሲገባ ብቻ',
+                      icon: <Smartphone className="w-4 h-4" />,
+                    },
+                    {
+                      id: 'email' as RoleAuthMethod,
+                      label: 'በGmail አካውንት ብቻ',
+                      sub: 'በGoogle Sign-In ሲገባ ብቻ',
+                      icon: <Mail className="w-4 h-4" />,
+                    },
+                    {
+                      id: 'both' as RoleAuthMethod,
+                      label: 'በሁለቱም (ስልክ + Gmail)',
+                      sub: 'በስልክም ሆነ በGmail ሲገባ',
+                      icon: <ShieldCheck className="w-4 h-4" />,
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const active = authMethod === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setAuthMethod(opt.id)}
+                      className={`p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer flex items-center gap-2.5 ${
+                        active
+                          ? 'bg-[#155544] text-white border-[#1DAB61] shadow-xs'
+                          : 'bg-white text-neutral-900 border-[#5A8FBB]/40 hover:border-[#517DA2]'
+                      }`}
+                    >
+                      <div
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                          active ? 'bg-white/15 text-[#FFD700]' : 'bg-[#5A8FBB]/15 text-[#155544]'
+                        }`}
+                      >
+                        {opt.icon}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-extrabold truncate">{opt.label}</p>
+                        <p
+                          className={`text-[10px] font-semibold truncate ${
+                            active ? 'text-white/85' : 'text-neutral-600'
+                          }`}
+                        >
+                          {opt.sub}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {targetSource === 'member' ? (
@@ -588,7 +804,7 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
                   </label>
                   <select
                     value={selectedMemberId}
-                    onChange={(e) => setSelectedMemberId(e.target.value)}
+                    onChange={(e) => handleSelectDirectoryMember(e.target.value)}
                     disabled={Boolean(editingAssignment)}
                     className="w-full text-xs font-bold bg-white border border-[#517DA2]/50 rounded-xl py-2.5 px-3 text-neutral-900 outline-none focus:ring-2 focus:ring-[#1DAB61]/40 disabled:opacity-60 cursor-pointer"
                   >
@@ -602,26 +818,55 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
                   </select>
                 </div>
 
-                {selectedMember && (
-                  <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#5A8FBB]/35 text-xs">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <span className="font-extrabold text-neutral-950">{selectedMember.fullName}</span>
-                      <span className="font-mono font-extrabold px-2 py-0.5 rounded bg-[#155544] text-white">
-                        {selectedMember.id}
+                {(selectedMember || editingAssignment) && (
+                  <div className="md:col-span-2 pt-3 border-t border-[#5A8FBB]/35 space-y-3">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-extrabold text-neutral-950">
+                        {selectedMember?.fullName || editingAssignment?.memberName}
                       </span>
-                      <span className="inline-flex items-center gap-1 text-neutral-900 font-bold font-mono">
-                        <Phone className="w-3.5 h-3.5 text-[#1B5E20]" />
-                        {selectedMember.phone || 'ስልክ የለም'}
-                      </span>
+                      {(selectedMember?.id || editingAssignment?.memberId) && (
+                        <span className="font-mono font-extrabold px-2 py-0.5 rounded bg-[#155544] text-white">
+                          {selectedMember?.id || editingAssignment?.memberId}
+                        </span>
+                      )}
                     </div>
-                    <div className="w-full sm:w-auto flex-1 max-w-xs">
-                      <input
-                        type="email"
-                        value={customEmail}
-                        onChange={(e) => setCustomEmail(e.target.value)}
-                        placeholder="አማራጭ Google/Gmail ኢሜይል (ካለ)"
-                        className="w-full text-xs font-semibold bg-white border border-[#517DA2]/50 rounded-lg px-3 py-1.5 text-neutral-900 placeholder:text-neutral-600 outline-none focus:ring-2 focus:ring-[#1DAB61]/40"
-                      />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {(authMethod === 'phone' || authMethod === 'both') && (
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-extrabold text-[#155544] block">
+                            የተፈቀደ ስልክ ቁጥር *
+                          </label>
+                          <div className="relative">
+                            <input
+                              type="tel"
+                              value={customPhone}
+                              onChange={(e) => setCustomPhone(e.target.value)}
+                              placeholder="0912345678"
+                              className="w-full text-xs font-mono font-bold bg-white border border-[#517DA2]/50 rounded-xl py-2 pl-9 pr-3 text-neutral-900 outline-none focus:ring-2 focus:ring-[#1DAB61]/40"
+                            />
+                            <Phone className="w-4 h-4 text-neutral-400 absolute left-3 top-2" />
+                          </div>
+                        </div>
+                      )}
+
+                      {(authMethod === 'email' || authMethod === 'both') && (
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-extrabold text-[#155544] block">
+                            የተፈቀደ Gmail አካውንት *
+                          </label>
+                          <div className="relative">
+                            <input
+                              type="email"
+                              value={customEmail}
+                              onChange={(e) => setCustomEmail(e.target.value)}
+                              placeholder="example@gmail.com"
+                              className="w-full text-xs font-mono font-bold bg-white border border-[#517DA2]/50 rounded-xl py-2 pl-9 pr-3 text-neutral-900 outline-none focus:ring-2 focus:ring-[#1DAB61]/40"
+                            />
+                            <Mail className="w-4 h-4 text-neutral-400 absolute left-3 top-2" />
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -640,125 +885,176 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
                     className="w-full text-xs font-bold bg-white border border-[#517DA2]/50 rounded-xl py-2.5 px-3 text-neutral-900 placeholder:text-neutral-600 outline-none focus:ring-2 focus:ring-[#1DAB61]/40"
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-extrabold text-[#155544] block">
-                    Google / Gmail ኢሜይል
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="email"
-                      value={customEmail}
-                      onChange={(e) => setCustomEmail(e.target.value)}
-                      placeholder="example@gmail.com"
-                      className="w-full text-xs font-mono font-bold bg-white border border-[#517DA2]/50 rounded-xl py-2.5 pl-9 pr-3 text-neutral-900 placeholder:text-neutral-600 outline-none focus:ring-2 focus:ring-[#1DAB61]/40"
-                    />
-                    <Mail className="w-4 h-4 text-neutral-400 absolute left-3 top-2.5" />
+
+                {(authMethod === 'phone' || authMethod === 'both') && (
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-extrabold text-[#155544] block">
+                      ስልክ ቁጥር *
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="tel"
+                        value={customPhone}
+                        onChange={(e) => setCustomPhone(e.target.value)}
+                        placeholder="0912345678"
+                        className="w-full text-xs font-mono font-bold bg-white border border-[#517DA2]/50 rounded-xl py-2.5 pl-9 pr-3 text-neutral-900 placeholder:text-neutral-600 outline-none focus:ring-2 focus:ring-[#1DAB61]/40"
+                      />
+                      <Phone className="w-4 h-4 text-neutral-400 absolute left-3 top-2.5" />
+                    </div>
                   </div>
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-extrabold text-[#155544] block">
-                    ስልክ ቁጥር (አማራጭ)
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="tel"
-                      value={customPhone}
-                      onChange={(e) => setCustomPhone(e.target.value)}
-                      placeholder="0912345678"
-                      className="w-full text-xs font-mono font-bold bg-white border border-[#517DA2]/50 rounded-xl py-2.5 pl-9 pr-3 text-neutral-900 placeholder:text-neutral-600 outline-none focus:ring-2 focus:ring-[#1DAB61]/40"
-                    />
-                    <Phone className="w-4 h-4 text-neutral-400 absolute left-3 top-2.5" />
+                )}
+
+                {(authMethod === 'email' || authMethod === 'both') && (
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-extrabold text-[#155544] block">
+                      Google / Gmail ኢሜይል *
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="email"
+                        value={customEmail}
+                        onChange={(e) => setCustomEmail(e.target.value)}
+                        placeholder="example@gmail.com"
+                        className="w-full text-xs font-mono font-bold bg-white border border-[#517DA2]/50 rounded-xl py-2.5 pl-9 pr-3 text-neutral-900 placeholder:text-neutral-600 outline-none focus:ring-2 focus:ring-[#1DAB61]/40"
+                      />
+                      <Mail className="w-4 h-4 text-neutral-400 absolute left-3 top-2.5" />
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             )}
           </div>
 
-          {/* Step 2: Choose Role Preset */}
-          <div className="space-y-2.5">
-            <label className="text-xs font-extrabold text-[#517DA2] uppercase tracking-wide block">
-              2. ሚና ይምረጡ (Role Preset)
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Quick Role Presets */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-extrabold text-[#517DA2] uppercase tracking-wide">
+                ፈጣን የሚና ምርጫ (1-Click Role Presets)
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedPresetId('custom');
+                  setSelectedPermissions([]);
+                }}
+                className="text-[11px] font-extrabold text-[#83257B] hover:underline cursor-pointer"
+              >
+                ሁሉንም ምርጫ አጽዳ
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
               {ROLE_PRESETS.map((preset) => {
-                const active = selectedRole === preset.role;
+                const active = selectedPresetId === preset.id;
                 return (
                   <button
-                    key={preset.role}
+                    key={preset.id}
                     type="button"
-                    onClick={() => handleSelectPreset(preset.role)}
-                    className={`text-left p-3.5 rounded-2xl border-2 transition-all cursor-pointer space-y-1 ${
+                    onClick={() => handleSelectPreset(preset.id)}
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold transition-all cursor-pointer ${
                       active
-                        ? 'border-[#155544] bg-[#1DAB61]/15 shadow-xs'
-                        : 'border-[#5A8FBB]/40 bg-white hover:border-[#517DA2]'
+                        ? 'bg-[#155544] text-white border-[#155544] shadow-2xs'
+                        : 'bg-white text-neutral-900 border-[#5A8FBB]/45 hover:border-[#155544]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`text-xs font-extrabold ${
-                          active ? 'text-[#155544]' : 'text-neutral-950'
-                        }`}
-                      >
-                        {preset.labelAm}
-                      </span>
-                      {active && (
-                        <span className="w-5 h-5 rounded-full bg-[#1B5E20] text-[#FFD700] flex items-center justify-center shrink-0">
-                          <Check className="w-3 h-3" />
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] font-semibold text-neutral-800 leading-snug">
-                      {preset.descriptionAm}
-                    </p>
+                    {preset.labelAm}
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* Step 3: Fine-Grained Permissions */}
-          <div className="space-y-2.5">
+          {/* Step 2: 5 Separated Core Responsibility Modules */}
+          <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <label className="text-xs font-extrabold text-[#83257B] uppercase tracking-wide">
-                3. የሚፈቀዱ ፐርሚሽኖች (Granular Permissions)
+                2. የተነጣጠሉ 5ቱ የሀላፊነት ክፍሎች (1–5) — ከተፈቀደለት ውጪ አያይም
               </label>
               <span className="text-[11px] font-extrabold text-white bg-[#417E38] px-2.5 py-0.5 rounded-lg">
-                {selectedPermissions.length} / {ALL_PERMISSIONS.length} ተመርጠዋል
+                {selectedPermissions.length} ፍቃዶች ተመርጠዋል
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {ALL_PERMISSIONS.map((perm) => {
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {SEPARATED_RESPONSIBILITIES.map((perm) => {
                 const checked = selectedPermissions.includes(perm.key);
-                const disabled = perm.key === 'manage_roles' && !isMasterAdmin;
                 return (
                   <label
                     key={perm.key}
-                    className={`flex items-start gap-3 p-3 rounded-xl border-2 transition-all ${
-                      disabled
-                        ? 'opacity-65 cursor-not-allowed bg-neutral-100 border-neutral-300'
-                        : checked
-                        ? 'bg-[#1DAB61]/12 border-[#417E38] cursor-pointer'
-                        : 'bg-white border-[#5A8FBB]/40 hover:border-[#517DA2] cursor-pointer'
+                    className={`flex items-start gap-3 p-3.5 rounded-2xl border-2 transition-all cursor-pointer ${
+                      checked
+                        ? 'bg-[#1DAB61]/12 border-[#155544] shadow-2xs'
+                        : 'bg-white border-[#5A8FBB]/40 hover:border-[#517DA2]'
                     }`}
                   >
                     <input
                       type="checkbox"
                       checked={checked}
-                      disabled={disabled}
                       onChange={() => handleTogglePermission(perm.key)}
-                      className="mt-0.5 w-4 h-4 accent-[#155544] rounded cursor-pointer"
+                      className="mt-1 w-4 h-4 accent-[#155544] rounded cursor-pointer shrink-0"
                     />
-                    <div className="min-w-0">
-                      <p className="text-xs font-extrabold text-neutral-950">{perm.labelAm}</p>
-                      <p className="text-[11px] font-semibold text-neutral-800 leading-snug mt-0.5">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-extrabold text-[#155544]">{perm.labelAm}</p>
+                        {checked && (
+                          <span className="w-5 h-5 rounded-full bg-[#155544] text-[#FFD700] flex items-center justify-center shrink-0">
+                            <Check className="w-3 h-3" />
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] font-semibold text-neutral-800 leading-snug mt-1">
                         {perm.descriptionAm}
-                        {disabled && ' (በዋና አስተዳዳሪ ብቻ የሚሰጥ)'}
                       </p>
                     </div>
                   </label>
                 );
               })}
+            </div>
+
+            {/* Expandable Advanced Admin Permissions */}
+            <div className="border border-[#5A8FBB]/40 rounded-2xl overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowAdvancedPerms((v) => !v)}
+                className="w-full px-4 py-2.5 bg-[#5A8FBB]/10 hover:bg-[#5A8FBB]/20 flex items-center justify-between text-xs font-extrabold text-[#0F2438] cursor-pointer"
+              >
+                <span>የላቁ የአስተዳዳሪ ፍቃዶች (Advanced Admin Permissions — አማራጭ)</span>
+                {showAdvancedPerms ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
+              </button>
+
+              {showAdvancedPerms && (
+                <div className="p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-white">
+                  {ADVANCED_ADMIN_PERMISSIONS.map((perm) => {
+                    const checked = selectedPermissions.includes(perm.key);
+                    return (
+                      <label
+                        key={perm.key}
+                        className={`flex items-start gap-3 p-3 rounded-xl border-2 transition-all cursor-pointer ${
+                          checked
+                            ? 'bg-[#5A8FBB]/12 border-[#517DA2]'
+                            : 'bg-white border-neutral-200 hover:border-[#5A8FBB]'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => handleTogglePermission(perm.key)}
+                          className="mt-0.5 w-4 h-4 accent-[#517DA2] rounded cursor-pointer"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold text-neutral-950">{perm.labelAm}</p>
+                          <p className="text-[11px] font-semibold text-neutral-700 leading-snug mt-0.5">
+                            {perm.descriptionAm}
+                          </p>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 
@@ -772,7 +1068,7 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="ለምሳሌ፦ የወርሃዊ ክፍያ መዝገብ እንዲያስተካክል የተፈቀደለት"
+                placeholder="ለምሳሌ፦ የቅሬታ ክፍል ሀላፊ / የስልክና ቴሌግራም አስተካካይ"
                 className="w-full text-xs font-semibold bg-[#5A8FBB]/10 border border-[#517DA2]/45 rounded-xl py-2.5 px-3 text-neutral-900 placeholder:text-neutral-600 outline-none focus:ring-2 focus:ring-[#1DAB61]/40"
               />
             </div>
@@ -788,7 +1084,7 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
                   ? 'በማስቀመጥ ላይ...'
                   : editingAssignment
                   ? 'ለውጡን አስቀምጥ (Update Role)'
-                  : 'ፍቃድ ስጥ (Grant Role)'}
+                  : 'ፍቃድ ስጥ (Grant Permission)'}
               </span>
             </button>
           </div>
@@ -803,7 +1099,7 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
               ፍቃድ የተሰጣቸው ሰዎች ዝርዝር ({filteredAssignments.length})
             </h3>
             <p className="text-xs font-semibold text-neutral-800">
-              ፍቃድ ሲያነሱ (Revoke) ወዲያውኑ የተጠቃሚው የአስተዳዳሪ ክፍሎች ይዘጋሉ።
+              ፍቃድ ሲያነሱ (Revoke) ወዲያውኑ የተጠቃሚው መዳረሻ ይዘጋል፤ በፈለጉት ሰዓትም መልሰው መስጠት (Restore) ይችላሉ።
             </p>
           </div>
 
@@ -864,7 +1160,7 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
               እስካሁን ፍቃድ የተሰጠው ሌላ ሰው የለም።
             </p>
             <p className="text-xs font-semibold text-neutral-800">
-              ከላይ ያለውን ቅጽ በመጠቀም ለአባላት ወይም ለአመራሮች ሚና መስጠት ይችላሉ።
+              ከላይ ያለውን ቅጽ በመጠቀም ለአባላት ወይም ለአመራሮች 5ቱን የስራ ክፍሎች ነጣጥለው መስጠት ይችላሉ።
             </p>
           </div>
         ) : (
@@ -872,6 +1168,7 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
             {filteredAssignments.map((a) => {
               const isActive = a.status === 'active';
               const isBusy = busyId === a.id;
+              const methodBadge = getAuthMethodBadge(a.authMethod, a.phone, a.email);
               return (
                 <div
                   key={a.id}
@@ -908,7 +1205,12 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
                             {isActive ? 'ንቁ (Active)' : 'ፍቃዱ ተነስቷል (Revoked)'}
                           </span>
                           <span className="px-2.5 py-0.5 rounded-lg bg-[#517DA2] text-white text-[11px] font-extrabold">
-                            {getRoleDisplayLabel(a.role, 'am')}
+                            {getRoleDisplayLabel(a.role, 'am', a.roleLabel)}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-lg border text-[11px] font-extrabold ${methodBadge.cls}`}
+                          >
+                            {methodBadge.label}
                           </span>
                         </div>
 
@@ -1034,21 +1336,18 @@ export const RoleManagementView: React.FC<RoleManagementViewProps> = ({
 
                   {/* Permission Badges */}
                   <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#5A8FBB]/25">
-                    {a.permissions.map((permKey) => {
-                      const def = ALL_PERMISSIONS.find((p) => p.key === permKey);
-                      return (
-                        <span
-                          key={permKey}
-                          className={`px-2 py-0.5 rounded-md text-[11px] font-bold border ${
-                            isActive
-                              ? 'bg-[#1DAB61]/15 text-[#155544] border-[#417E38]/40'
-                              : 'bg-neutral-100 text-neutral-700 border-neutral-300 line-through'
-                          }`}
-                        >
-                          {def ? def.labelAm : permKey}
-                        </span>
-                      );
-                    })}
+                    {a.permissions.map((permKey) => (
+                      <span
+                        key={permKey}
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-bold border ${
+                          isActive
+                            ? 'bg-[#1DAB61]/15 text-[#155544] border-[#417E38]/40'
+                            : 'bg-neutral-100 text-neutral-700 border-neutral-300 line-through'
+                        }`}
+                      >
+                        {getPermissionDisplayLabel(permKey)}
+                      </span>
+                    ))}
                   </div>
 
                   {/* Notes & Audit Line */}

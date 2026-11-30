@@ -3767,6 +3767,8 @@ async function verifyReminderAuthorizedCaller(req: Request): Promise<{
   email?: string;
   role?: string;
   name?: string;
+  canMonthly?: boolean;
+  canGeneration?: boolean;
 }> {
   const authHeader = String(req.headers.authorization || '').trim();
   if (!authHeader.startsWith('Bearer ')) {
@@ -3787,7 +3789,7 @@ async function verifyReminderAuthorizedCaller(req: Request): Promise<{
   let decoded: any;
   try {
     decoded = await adminAuth.verifyIdToken(idToken);
-  } catch (err: any) {
+  } catch {
     return {
       authorized: false,
       status: 401,
@@ -3807,36 +3809,69 @@ async function verifyReminderAuthorizedCaller(req: Request): Promise<{
       email,
       role: 'super_admin',
       name: String(decoded?.name || 'Mesud Nurga (Master Admin)'),
+      canMonthly: true,
+      canGeneration: true,
     };
   }
 
-  // Check active roleAssignments owned by this authenticated user
+  const isPhoneLogin = email.endsWith('@abarrus.local');
+  const isGoogleLogin = Boolean(email && !isPhoneLogin);
+
+  // Check active roleAssignments owned by this authenticated user and enforce authMethod + granular permissions
   const myAssignments = await fetchCallerRoleAssignmentsWithToken(idToken, uid, email, emailVerified);
-  const matchingRole = myAssignments.find((a) => {
-    if (!a || a.status !== 'active') return false;
-    const roleName = String(a.role || '').trim();
+  const matchingActive = myAssignments.filter((a) => {
+    if (!a || a.status !== 'active' || a.role === 'member') return false;
     const perms = Array.isArray(a.permissions) ? a.permissions : [];
-    return (
-      roleName === 'super_admin' ||
-      roleName === 'co_admin' ||
-      roleName === 'secretary' ||
-      perms.includes('send_reminders')
-    );
+    if (perms.length === 0) return false;
+    const method =
+      a.authMethod ||
+      (a.phone && a.email ? 'both' : a.email && !a.phone ? 'email' : 'phone');
+    if (method === 'phone' && isGoogleLogin) return false;
+    if (method === 'email' && isPhoneLogin) return false;
+    return true;
   });
 
-  if (matchingRole) {
+  if (matchingActive.length > 0) {
+    const mergedPerms = new Set<string>();
+    for (const a of matchingActive) {
+      if (Array.isArray(a.permissions)) {
+        for (const p of a.permissions) {
+          if (p !== 'manage_roles') mergedPerms.add(String(p));
+        }
+      }
+    }
+
+    const canMonthly =
+      mergedPerms.has('manage_monthly_tracking') ||
+      mergedPerms.has('send_reminders');
+    const canGeneration =
+      mergedPerms.has('manage_generation_tracking') ||
+      mergedPerms.has('send_reminders');
+
+    if (canMonthly || canGeneration) {
+      const primary = matchingActive[0];
+      return {
+        authorized: true,
+        status: 200,
+        uid,
+        email,
+        role: String(primary.role || 'secretary'),
+        name: String(primary.memberName || decoded?.name || email || 'Delegated Officer'),
+        canMonthly,
+        canGeneration,
+      };
+    }
+
+    // Caller has active roleAssignment(s), e.g., Complaints/Contacts/Registrar, WITHOUT reminder permission
     return {
-      authorized: true,
-      status: 200,
-      uid,
-      email,
-      role: String(matchingRole.role || 'secretary'),
-      name: String(matchingRole.memberName || decoded?.name || email || 'Secretary'),
+      authorized: false,
+      status: 403,
+      error: 'ይህ ሚና የክፍያ ማሳሰቢያ የመላክ ፍቃድ የለውም።',
     };
   }
 
-  // Secondary check: verify if caller matches appointed Secretary in settings/rates
-  if (db) {
+  // Secondary check (only if no roleAssignments granted): appointed Secretary in settings/rates
+  if (db && myAssignments.length === 0) {
     try {
       const settingsSnap = await getDoc(doc(db, 'settings', 'rates'));
       const sec = settingsSnap.exists() ? settingsSnap.data()?.leadership?.secretary : null;
@@ -3844,7 +3879,7 @@ async function verifyReminderAuthorizedCaller(req: Request): Promise<{
       const secMemberId = String(sec?.memberId || '').trim();
 
       let callerPhoneTail = '';
-      if (email.endsWith('@abarrus.local')) {
+      if (isPhoneLogin) {
         callerPhoneTail = normalizePhoneTail9Server(email.replace(/@abarrus\.local$/i, ''));
       }
 
@@ -3856,10 +3891,12 @@ async function verifyReminderAuthorizedCaller(req: Request): Promise<{
           email,
           role: 'secretary',
           name: String(sec?.fullName || sec?.name || 'Secretary'),
+          canMonthly: true,
+          canGeneration: false,
         };
       }
 
-      if (secMemberId && uid) {
+      if (secMemberId && uid && isPhoneLogin) {
         const memSnap = await getDoc(doc(db, 'members', secMemberId));
         if (memSnap.exists() && String(memSnap.data()?.authUid || '') === uid) {
           return {
@@ -3869,6 +3906,8 @@ async function verifyReminderAuthorizedCaller(req: Request): Promise<{
             email,
             role: 'secretary',
             name: String(memSnap.data()?.fullName || sec?.fullName || 'Secretary'),
+            canMonthly: true,
+            canGeneration: false,
           };
         }
       }
@@ -3880,7 +3919,7 @@ async function verifyReminderAuthorizedCaller(req: Request): Promise<{
   return {
     authorized: false,
     status: 403,
-    error: 'Only the Secretary or authorized Administrators can send payment reminders.',
+    error: 'Only authorized tracking officers or Super Admin can send payment reminders.',
   };
 }
 
@@ -4026,8 +4065,157 @@ async function loadUnpaidMonthlyData(params: {
   unpaidMembers.sort((a, b) => a.fullName.localeCompare(b.fullName));
 
   return {
+    mode: 'monthly' as const,
     month,
     monthName: SERVER_MONTH_NAMES[month] || `ወር ${month}`,
+    year,
+    totalEligible,
+    unpaidMembers,
+    settingsDoc,
+  };
+}
+
+async function loadUnpaidGenerationData(params: {
+  month: number;
+  year: number;
+  skipPendingClaims?: boolean;
+}) {
+  const { month, year, skipPendingClaims = false } = params;
+  const adminPrivateChat = resolveAdminPrivateChatId();
+  const groupChat = resolveTelegramGroupChatId();
+
+  let membersList: any[] = [];
+  let contribsList: any[] = [];
+  let settingsDoc: any = currentStore?.settings || { ...initialSettings };
+  let telegramUsersList: any[] = [];
+
+  if (db) {
+    const [mSnap, cSnap, sSnap, tSnap] = await Promise.all([
+      getDocs(collection(db, 'members')),
+      getDocs(collection(db, 'contributions')),
+      getDoc(doc(db, 'settings', 'rates')),
+      getDocs(collection(db, 'telegramUsers')),
+    ]);
+    membersList = mSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    contribsList = cSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (sSnap.exists()) {
+      settingsDoc = { ...initialSettings, ...sSnap.data() };
+    }
+    telegramUsersList = tSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  } else {
+    membersList = currentStore.members || [];
+    contribsList = currentStore.contributions || [];
+  }
+
+  const isValidPersonalChat = (cand: unknown): string => {
+    const clean = sanitizeChatId(cand as any);
+    if (!clean) return '';
+    if (isGroupChatId(clean)) return '';
+    if (groupChat && clean === groupChat) return '';
+    if (adminPrivateChat && clean === adminPrivateChat) return '';
+    if (ADMIN_TELEGRAM_CHAT_ID && clean === ADMIN_TELEGRAM_CHAT_ID) return '';
+    if (!/^\d+$/.test(clean)) return '';
+    return clean;
+  };
+
+  const tgByMemberId = new Map<string, string>();
+  for (const tgUser of telegramUsersList) {
+    const mId = String(tgUser?.memberId || '').trim();
+    if (!mId) continue;
+    const valid =
+      isValidPersonalChat(tgUser?.telegramChatId) ||
+      isValidPersonalChat(tgUser?.chatId) ||
+      isValidPersonalChat(tgUser?.telegramId) ||
+      isValidPersonalChat(tgUser?.id);
+    if (valid && !tgByMemberId.has(mId)) {
+      tgByMemberId.set(mId, valid);
+    }
+  }
+
+  const isPendingContrib = (status: unknown): boolean => {
+    const st = String(status || '').trim().toLowerCase();
+    return st === 'pending' || st === 'በመጠባበቅ ላይ' || st.includes('pending') || st.includes('በመጠባበቅ');
+  };
+
+  const genPaidByMember = new Map<string, number>();
+  const pendingGenByMember = new Set<string>();
+
+  for (const c of contribsList) {
+    if (String(c?.type || '').trim() !== 'ትውልድ') continue;
+    const mId = String(c?.memberId || '').trim();
+    if (!mId) continue;
+    if (isContribPaidOrPartial(c?.status)) {
+      const amt = Number(c?.paidAmount ?? c?.amount ?? 0);
+      genPaidByMember.set(mId, (genPaidByMember.get(mId) || 0) + (isNaN(amt) ? 0 : amt));
+    } else if (isPendingContrib(c?.status)) {
+      pendingGenByMember.add(mId);
+    }
+  }
+
+  const genRates: Record<number, number> = {
+    3: 5000,
+    4: 1000,
+    5: 500,
+    6: 200,
+    ...(settingsDoc?.generationPayment || {}),
+  };
+
+  const unpaidMembers: any[] = [];
+  let totalEligible = 0;
+
+  for (const m of membersList) {
+    if (!m || m.isMinor || m.isSpouse) continue;
+    totalEligible += 1;
+    const mId = String(m.id || '').trim();
+    if (!mId) continue;
+
+    const totalExpectedGen = Number(genRates[Number(m.generation) || 4] ?? 200);
+    const paidSoFar = genPaidByMember.get(mId) || 0;
+    const remainingBalance = Math.max(totalExpectedGen - paidSoFar, 0);
+    if (remainingBalance <= 0) continue;
+
+    const hasPendingClaim = pendingGenByMember.has(mId);
+    if (skipPendingClaims && hasPendingClaim) continue;
+
+    const resolvedChatId =
+      isValidPersonalChat(m.telegramChatId) ||
+      isValidPersonalChat(m.telegramId) ||
+      tgByMemberId.get(mId) ||
+      '';
+
+    const normalizedPhone = normalizeEthPhoneServer(m.phone || m.phoneNumber);
+    const cleanTgHandle = String(m.telegram || '').trim().replace(/^@/, '');
+    const loginToken = m.loginToken || generateLoginToken();
+    const personalUrl = `${APP_URL}/login?token=${encodeURIComponent(loginToken)}`;
+
+    unpaidMembers.push({
+      memberId: mId,
+      fullName: String(m.fullName || 'አባል'),
+      familyId: String(m.familyId || ''),
+      familyName: String(m.familyName || ''),
+      generation: Number(m.generation || 4),
+      isSpouse: false,
+      phone: normalizedPhone,
+      rawPhone: String(m.phone || m.phoneNumber || ''),
+      telegramUsername: cleanTgHandle ? `@${cleanTgHandle}` : '',
+      telegramChatId: resolvedChatId,
+      botLinked: Boolean(resolvedChatId),
+      hasTelegramContact: Boolean(resolvedChatId || cleanTgHandle || normalizedPhone),
+      hasPendingClaim,
+      expectedAmount: remainingBalance,
+      genPaidSoFar: paidSoFar,
+      genExpectedTotal: totalExpectedGen,
+      loginToken,
+      personalUrl,
+    });
+  }
+
+  unpaidMembers.sort((a, b) => a.fullName.localeCompare(b.fullName));
+
+  return {
+    mode: 'generation' as const,
+    month,
+    monthName: 'የትውልድ መዋጮ',
     year,
     totalEligible,
     unpaidMembers,
@@ -4042,13 +4230,14 @@ function buildPaymentReminderTelegramHtml(params: {
   settingsDoc: any;
   customMessage?: string;
   sendMode?: 'both' | 'report_only' | 'link_only';
+  mode?: 'monthly' | 'generation';
 }): string {
-  const { member, monthName, year, settingsDoc, customMessage, sendMode = 'both' } = params;
+  const { member, monthName, year, settingsDoc, customMessage, sendMode = 'both', mode = 'monthly' } = params;
   const cbeAccount = escapeTelegramHtml(settingsDoc?.associationInfo?.cbeAccount || '1000778285146');
   const cbeName = escapeTelegramHtml(settingsDoc?.associationInfo?.cbeAccountName || 'Aida, Ibrahim and zebiba');
   const safeName = escapeTelegramHtml(member.fullName);
   const safeId = escapeTelegramHtml(member.memberId);
-  const safeMonth = escapeTelegramHtml(monthName);
+  const safeMonth = escapeTelegramHtml(mode === 'generation' ? 'የትውልድ መዋጮ' : monthName);
   const amountStr = Number(member.expectedAmount || 0).toLocaleString();
 
   const cleanCustom = typeof customMessage === 'string' ? customMessage.trim().slice(0, 2000) : '';
@@ -4073,14 +4262,39 @@ ${loginGuideHtml}`;
       .replace(/\{cbeAccount\}/gi, cbeAccount)
       .replace(/\{cbeAccountName\}/gi, cbeName);
 
-    reportOnlyHtml = `🔔 <b>የወርሃዊ መዋጮ ክፍያ ማሳሰቢያ (Payment Reminder)</b>
+    const headerTitle =
+      mode === 'generation'
+        ? '🔔 <b>የትውልድ መዋጮ ክፍያ ማሳሰቢያ (Generation Payment Reminder)</b>'
+        : '🔔 <b>የወርሃዊ መዋጮ ክፍያ ማሳሰቢያ (Payment Reminder)</b>';
+
+    reportOnlyHtml = `${headerTitle}
 ━━━━━━━━━━━━━━━━━━━━
 ${escapedTemplate}
 
 👤 <b>አባል፦</b> ${safeName} (<code>${safeId}</code>)
-📅 <b>የክፍያ ወር፦</b> ${safeMonth} ${year} ዓ.ም
-💵 <b>ወርሃዊ መዋጮ፦</b> <b>${amountStr} ብር</b>
+${mode === 'generation' ? `🏛️ <b>ዓይነት፦</b> የትውልድ መዋጮ (ቀሪ)` : `📅 <b>የክፍያ ወር፦</b> ${safeMonth} ${year} ዓ.ም`}
+💵 <b>የሚከፈል መጠን፦</b> <b>${amountStr} ብር</b>
 🏦 <b>የCBE ባንክ ሂሳብ፦</b> <code>${cbeAccount}</code> (${cbeName})`;
+  } else if (mode === 'generation') {
+    const totalExpectedStr = Number(member.genExpectedTotal || member.expectedAmount || 0).toLocaleString();
+    const paidSoFarStr = Number(member.genPaidSoFar || 0).toLocaleString();
+    reportOnlyHtml = `🔔 <b>የትውልድ መዋጮ ክፍያ ማሳሰቢያ (Generation Payment Reminder)</b>
+━━━━━━━━━━━━━━━━━━━━
+ውድ <b>${safeName}</b> (<code>${safeId}</code>)፤
+
+የትውልድ መዋጮ ክፍያዎ (<b>${totalExpectedStr} ብር</b>) ውስጥ እስካሁን <b>${paidSoFarStr} ብር</b> የተከፈለ ሲሆን ቀሪ <b>${amountStr} ብር</b> ስላልተከፈለ፣ እባክዎ ክፍያዎን እንዲፈጽሙ በትህትና እናሳስባለን።
+
+💳 <b>የክፍያ ዝርዝር፦</b>
+• <b>ጠቅላላ መዋጮ፦</b> ${totalExpectedStr} ብር
+• <b>የተከፈለ፦</b> ${paidSoFarStr} ብር
+• <b>ቀሪ የሚከፈል፦</b> <b>${amountStr} ብር</b>
+• <b>ቤተሰብ፦</b> ${escapeTelegramHtml(member.familyName || 'የአበሩስ ቤተሰብ')}
+
+🏦 <b>ይፋዊ የባንክ ሂሳብ (CBE)፦</b>
+• <b>ሂሳብ ቁጥር፦</b> <code>${cbeAccount}</code>
+• <b>ስም፦</b> ${cbeName}
+
+📸 <i>ክፍያውን ከፈጸሙ በኋላ ደረሰኙን በአባል ገጽ (Member Portal) ወይም በዚሁ ቦት በመላክ ማስመዝገብ ይችላሉ።</i>`;
   } else {
     reportOnlyHtml = `🔔 <b>የወርሃዊ መዋጮ ክፍያ ማሳሰቢያ (Monthly Payment Reminder)</b>
 ━━━━━━━━━━━━━━━━━━━━
@@ -4110,8 +4324,9 @@ function buildPlainShareReminderText(params: {
   settingsDoc: any;
   customMessage?: string;
   sendMode?: 'both' | 'report_only' | 'link_only';
+  mode?: 'monthly' | 'generation';
 }): string {
-  const { member, monthName, year, settingsDoc, customMessage, sendMode = 'both' } = params;
+  const { member, monthName, year, settingsDoc, customMessage, sendMode = 'both', mode = 'monthly' } = params;
   const cbeAccount = settingsDoc?.associationInfo?.cbeAccount || '1000778285146';
   const cbeName = settingsDoc?.associationInfo?.cbeAccountName || 'Aida, Ibrahim and zebiba';
   const amountStr = Number(member.expectedAmount || 0).toLocaleString();
@@ -4121,15 +4336,23 @@ function buildPlainShareReminderText(params: {
     return `ሰላም ${member.fullName} (${member.memberId})፤\n\n${loginGuidePlain}`;
   }
 
+  const defaultPlain =
+    mode === 'generation'
+      ? `ውድ ${member.fullName} (${member.memberId})፤ ከትውልድ መዋጮ ውስጥ ቀሪ (${amountStr} ብር) እስካሁን ስላልተከፈለ እባክዎ በCBE ሂሳብ ${cbeAccount} (${cbeName}) በመክፈል በግል ገጽዎ ያስመዝግቡ።`
+      : `ውድ ${member.fullName} (${member.memberId})፤ የ${monthName} ${year} ዓ.ም ወርሃዊ መዋጮ (${amountStr} ብር) እስካሁን ስላልተከፈለ እባክዎ በCBE ሂሳብ ${cbeAccount} (${cbeName}) በመክፈል በግል ገጽዎ ያስመዝግቡ።`;
+
   const reportOnlyPlain =
     customMessage && customMessage.trim()
-      ? `${customMessage.trim()}\n\nአባል: ${member.fullName} (${member.memberId})\nወር: ${monthName} ${year} ዓ.ም\nመጠን: ${amountStr} ብር\nCBE: ${cbeAccount} (${cbeName})`
-      : `ውድ ${member.fullName} (${member.memberId})፤ የ${monthName} ${year} ዓ.ም ወርሃዊ መዋጮ (${amountStr} ብር) እስካሁን ስላልተከፈለ እባክዎ በCBE ሂሳብ ${cbeAccount} (${cbeName}) በመክፈል በግል ገጽዎ ያስመዝግቡ።`;
+      ? `${customMessage.trim()}\n\nአባል: ${member.fullName} (${member.memberId})\n${
+          mode === 'generation' ? 'ዓይነት: የትውልድ መዋጮ (ቀሪ)' : `ወር: ${monthName} ${year} ዓ.ም`
+        }\nመጠን: ${amountStr} ብር\nCBE: ${cbeAccount} (${cbeName})`
+      : defaultPlain;
 
   return sendMode === 'report_only' ? reportOnlyPlain : `${reportOnlyPlain}\n\n${loginGuidePlain}`;
 }
 
 async function dispatchUnpaidReminders(params: {
+  mode?: 'monthly' | 'generation';
   month: number;
   year: number;
   memberIds?: string[];
@@ -4140,6 +4363,7 @@ async function dispatchUnpaidReminders(params: {
   triggerSource: 'manual' | 'auto_schedule';
 }) {
   const {
+    mode = 'monthly',
     month,
     year,
     memberIds,
@@ -4150,7 +4374,11 @@ async function dispatchUnpaidReminders(params: {
     triggerSource,
   } = params;
 
-  const data = await loadUnpaidMonthlyData({ month, year, skipPendingClaims });
+  const data =
+    mode === 'generation'
+      ? await loadUnpaidGenerationData({ month, year, skipPendingClaims })
+      : await loadUnpaidMonthlyData({ month, year, skipPendingClaims });
+
   const targetSet =
     Array.isArray(memberIds) && memberIds.length > 0
       ? new Set(memberIds.map((id) => String(id).trim()))
@@ -4174,6 +4402,7 @@ async function dispatchUnpaidReminders(params: {
       settingsDoc: data.settingsDoc,
       customMessage,
       sendMode,
+      mode,
     });
     const cleanHandle = String(member.telegramUsername || '').replace(/^@/, '');
     const directTelegramUrl = member.phone
@@ -4215,6 +4444,7 @@ async function dispatchUnpaidReminders(params: {
       settingsDoc: data.settingsDoc,
       customMessage,
       sendMode,
+      mode,
     });
 
     const keyboard =
@@ -4241,19 +4471,24 @@ async function dispatchUnpaidReminders(params: {
     }
 
     const logId = `REM-${Date.now()}-${member.memberId}`;
+    const subjectText =
+      mode === 'generation'
+        ? `የትውልድ መዋጮ ቀሪ ማሳሰቢያ (${member.expectedAmount} ብር)`
+        : `የ${data.monthName} ${data.year} ዓ.ም ወርሃዊ መዋጮ ማሳሰቢያ (${member.expectedAmount} ብር)`;
     const logDoc = {
       id: logId,
       type: 'payment_reminder',
       recipient: `Telegram (${member.telegramChatId})`,
       memberId: member.memberId,
       memberName: member.fullName,
-      subject: `የ${data.monthName} ${data.year} ዓ.ም ወርሃዊ መዋጮ ማሳሰቢያ (${member.expectedAmount} ብር)`,
+      subject: subjectText,
       amount: Number(member.expectedAmount || 0),
       status: ok ? 'sent' : 'failed',
       provider: 'telegram-bot-reminder',
       sentAt: nowIso,
       createdAt: nowIso,
       details: {
+        mode,
         month: data.month,
         monthName: data.monthName,
         year: data.year,
@@ -4283,8 +4518,8 @@ async function dispatchUnpaidReminders(params: {
     await new Promise((resolve) => setTimeout(resolve, 45));
   }
 
-  // Persist last reminder run summary in settings/rates when reminders ran
-  if (db && (sentCount > 0 || triggerSource === 'auto_schedule')) {
+  // Persist last reminder run summary in settings/rates when monthly reminders ran
+  if (db && mode === 'monthly' && (sentCount > 0 || triggerSource === 'auto_schedule')) {
     await safeFirestoreSetDoc(
       doc(db, 'settings', 'rates'),
       {
@@ -4303,6 +4538,7 @@ async function dispatchUnpaidReminders(params: {
 
   return {
     success: true,
+    mode,
     month: data.month,
     monthName: data.monthName,
     year: data.year,
@@ -4318,12 +4554,35 @@ async function dispatchUnpaidReminders(params: {
   };
 }
 
-// GET /api/reminders/unpaid-preview - Preview unpaid members for current/target Ethiopian month
+// GET /api/reminders/unpaid-preview - Preview unpaid members for current/target Ethiopian month or generation
 app.get('/api/reminders/unpaid-preview', async (req: Request, res: Response) => {
   try {
     const authCheck = await verifyReminderAuthorizedCaller(req);
     if (!authCheck.authorized) {
       return res.status(authCheck.status).json({ success: false, error: authCheck.error });
+    }
+
+    const requestedMode = String(req.query.mode || '').trim().toLowerCase();
+    const resolvedMode: 'monthly' | 'generation' =
+      requestedMode === 'generation'
+        ? 'generation'
+        : requestedMode === 'monthly'
+        ? 'monthly'
+        : authCheck.canMonthly
+        ? 'monthly'
+        : 'generation';
+
+    if (resolvedMode === 'monthly' && !authCheck.canMonthly) {
+      return res.status(403).json({
+        success: false,
+        error: 'የወርሃዊ ክፍያ ማሳሰቢያ ፍቃድ የለዎትም።',
+      });
+    }
+    if (resolvedMode === 'generation' && !authCheck.canGeneration) {
+      return res.status(403).json({
+        success: false,
+        error: 'የትውልድ መዋጮ ማሳሰቢያ ፍቃድ የለዎትም።',
+      });
     }
 
     const activeEth = getActiveEthiopianDateServer();
@@ -4334,11 +4593,18 @@ app.get('/api/reminders/unpaid-preview', async (req: Request, res: Response) => 
     }
 
     const skipPending = String(req.query.skipPending || '').toLowerCase() === 'true';
-    const data = await loadUnpaidMonthlyData({
-      month: rawMonth,
-      year: rawYear,
-      skipPendingClaims: skipPending,
-    });
+    const data =
+      resolvedMode === 'generation'
+        ? await loadUnpaidGenerationData({
+            month: rawMonth,
+            year: rawYear,
+            skipPendingClaims: skipPending,
+          })
+        : await loadUnpaidMonthlyData({
+            month: rawMonth,
+            year: rawYear,
+            skipPendingClaims: skipPending,
+          });
 
     const botLinkedCount = data.unpaidMembers.filter((m) => m.botLinked).length;
     const manualContactCount = data.unpaidMembers.filter((m) => !m.botLinked && m.hasTelegramContact).length;
@@ -4346,6 +4612,7 @@ app.get('/api/reminders/unpaid-preview', async (req: Request, res: Response) => 
 
     return res.status(200).json({
       success: true,
+      mode: resolvedMode,
       month: data.month,
       monthName: data.monthName,
       year: data.year,
@@ -4374,6 +4641,29 @@ app.post('/api/reminders/send-unpaid', async (req: Request, res: Response) => {
 
     const activeEth = getActiveEthiopianDateServer();
     const body = req.body || {};
+    const requestedMode = String(body.mode || '').trim().toLowerCase();
+    const resolvedMode: 'monthly' | 'generation' =
+      requestedMode === 'generation'
+        ? 'generation'
+        : requestedMode === 'monthly'
+        ? 'monthly'
+        : authCheck.canMonthly
+        ? 'monthly'
+        : 'generation';
+
+    if (resolvedMode === 'monthly' && !authCheck.canMonthly) {
+      return res.status(403).json({
+        success: false,
+        error: 'የወርሃዊ ክፍያ ማሳሰቢያ የመላክ ፍቃድ የለዎትም።',
+      });
+    }
+    if (resolvedMode === 'generation' && !authCheck.canGeneration) {
+      return res.status(403).json({
+        success: false,
+        error: 'የትውልድ መዋጮ ማሳሰቢያ የመላክ ፍቃድ የለዎትም።',
+      });
+    }
+
     const month = body.month !== undefined ? parseInt(String(body.month), 10) : activeEth.month;
     const year = body.year !== undefined ? parseInt(String(body.year), 10) : activeEth.year;
 
@@ -4391,13 +4681,14 @@ app.post('/api/reminders/send-unpaid', async (req: Request, res: Response) => {
       body.sendMode === 'report_only' || body.sendMode === 'link_only' ? body.sendMode : 'both';
 
     const summary = await dispatchUnpaidReminders({
+      mode: resolvedMode,
       month,
       year,
       memberIds,
       customMessage,
       skipPendingClaims,
       sendMode,
-      triggeredBy: authCheck.name || authCheck.email || 'Secretary',
+      triggeredBy: authCheck.name || authCheck.email || 'Delegated Officer',
       triggerSource: body.triggerSource === 'auto_schedule' ? 'auto_schedule' : 'manual',
     });
 

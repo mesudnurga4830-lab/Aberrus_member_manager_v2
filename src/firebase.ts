@@ -2974,9 +2974,19 @@ export async function saveRoleAssignmentToFirestore(assignment: RoleAssignment):
   const nowIso = new Date().toISOString();
   const cleanPhone = assignment.phone ? normalizePhoneNumber(assignment.phone) : '';
   const cleanEmail = assignment.email ? assignment.email.trim().toLowerCase() : '';
+  const authMethod =
+    assignment.authMethod === 'phone' || assignment.authMethod === 'email' || assignment.authMethod === 'both'
+      ? assignment.authMethod
+      : cleanPhone && cleanEmail
+      ? 'both'
+      : cleanEmail
+      ? 'email'
+      : 'phone';
+
   const derivedAuthEmail =
-    assignment.authEmail ||
-    (cleanPhone ? getDummyEmailFromPhone(cleanPhone).toLowerCase() : '');
+    (authMethod === 'phone' || authMethod === 'both') && cleanPhone
+      ? getDummyEmailFromPhone(cleanPhone).toLowerCase()
+      : cleanEmail;
 
   const docId =
     (assignment.id && /^[a-zA-Z0-9_-]+$/.test(assignment.id) ? assignment.id : '') ||
@@ -2986,12 +2996,21 @@ export async function saveRoleAssignmentToFirestore(assignment: RoleAssignment):
       phone: cleanPhone,
     });
 
+  // Never allow granting super_admin or manage_roles via delegated RoleAssignment records
+  const safeRole = assignment.role === 'super_admin' ? 'co_admin' : assignment.role;
+  const safePermissions = Array.isArray(assignment.permissions)
+    ? assignment.permissions.filter((p) => p !== 'manage_roles')
+    : [];
+
   const record: RoleAssignment = {
     ...assignment,
     id: docId,
+    role: safeRole,
+    permissions: safePermissions,
+    authMethod,
     memberName: String(assignment.memberName || '').trim().slice(0, 120),
-    phone: cleanPhone ? cleanPhone.slice(0, 40) : '',
-    email: cleanEmail ? cleanEmail.slice(0, 160) : '',
+    phone: (authMethod === 'phone' || authMethod === 'both') && cleanPhone ? cleanPhone.slice(0, 40) : '',
+    email: (authMethod === 'email' || authMethod === 'both') && cleanEmail ? cleanEmail.slice(0, 160) : '',
     authEmail: derivedAuthEmail ? derivedAuthEmail.slice(0, 160) : '',
     authUid: assignment.authUid ? String(assignment.authUid).trim().slice(0, 128) : '',
     grantedByEmail: String(assignment.grantedByEmail || auth.currentUser?.email || 'mesudnurga4830@gmail.com').trim().toLowerCase().slice(0, 160),
@@ -3010,22 +3029,11 @@ export async function saveRoleAssignmentToFirestore(assignment: RoleAssignment):
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 
-  // Sync roleManagers marker for delegated users who have authUid + manage_roles permission
+  // Ensure any legacy delegated roleManagers entry is cleaned up (Super Admin only governs roles)
   if (record.authUid) {
-    const canManageRoles = record.status === 'active' && record.permissions.includes('manage_roles');
     try {
-      if (canManageRoles) {
-        await setDoc(
-          doc(db, ROLE_MANAGERS_COLLECTION, record.authUid),
-          { status: 'active', updatedAt: nowIso },
-          { merge: true }
-        );
-      } else {
-        await deleteDoc(doc(db, ROLE_MANAGERS_COLLECTION, record.authUid));
-      }
-    } catch {
-      // Only Master Admin writes roleManagers; ignore if a non-master manager edits another non-manager role
-    }
+      await deleteDoc(doc(db, ROLE_MANAGERS_COLLECTION, record.authUid));
+    } catch {}
   }
 
   return record;
@@ -3063,6 +3071,7 @@ export async function restoreRoleAssignmentInFirestore(assignment: RoleAssignmen
   const path = `${ROLE_ASSIGNMENTS_COLLECTION}/${assignment.id}`;
   const restorable: RoleAssignment = {
     ...assignment,
+    permissions: (assignment.permissions || []).filter((p) => p !== 'manage_roles'),
     status: 'active',
     updatedAt: nowIso,
   };
@@ -3073,16 +3082,6 @@ export async function restoreRoleAssignmentInFirestore(assignment: RoleAssignmen
     await setDoc(doc(db, ROLE_ASSIGNMENTS_COLLECTION, assignment.id), sanitizeForFirestore(restorable), { merge: false });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
-  }
-
-  if (assignment.authUid && assignment.permissions.includes('manage_roles')) {
-    try {
-      await setDoc(
-        doc(db, ROLE_MANAGERS_COLLECTION, assignment.authUid),
-        { status: 'active', updatedAt: nowIso },
-        { merge: true }
-      );
-    } catch {}
   }
 }
 

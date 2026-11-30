@@ -37,6 +37,12 @@ import {
   Users,
 } from 'lucide-react';
 
+import {
+  TelegramDispatchPayload,
+  getAppUrl,
+  normalizeEthiopianPhone,
+} from '../utils/telegramShare';
+
 export type ContributionListMode = 'ወርሃዊ' | 'ትውልድ';
 export type StatusCategoryKey = 'paid' | 'partial' | 'unpaid';
 export type CategoryViewMode = 'all' | StatusCategoryKey;
@@ -49,8 +55,12 @@ interface UnpaidReportProps {
   onRecordPayment: (memberId: string) => void;
   onOpenPaymentManager?: (memberId?: string, mode?: 'list' | 'add') => void;
   initialContributionType?: ContributionListMode;
+  allowedModes?: ContributionListMode[];
+  canRecordPayments?: boolean;
   canSendReminders?: boolean;
-  onOpenReminders?: (month: number, year: number) => void;
+  onOpenReminders?: (month: number, year: number, mode?: ContributionListMode) => void;
+  onOpenFamilyHeads?: (scope: 'monthly' | 'generation') => void;
+  onDispatchTelegram?: (payload: TelegramDispatchPayload) => void;
 }
 
 interface CategorizedMemberRow {
@@ -76,12 +86,25 @@ export const UnpaidReport: React.FC<UnpaidReportProps> = ({
   onRecordPayment,
   onOpenPaymentManager,
   initialContributionType = 'ወርሃዊ',
+  allowedModes,
+  canRecordPayments = true,
   canSendReminders = false,
   onOpenReminders,
+  onOpenFamilyHeads,
+  onDispatchTelegram,
 }) => {
+  const effectiveAllowedModes = useMemo<ContributionListMode[]>(
+    () => (allowedModes && allowedModes.length > 0 ? allowedModes : ['ወርሃዊ', 'ትውልድ']),
+    [allowedModes]
+  );
   const currentDate = getCurrentEthiopianDate();
-  const [contributionMode, setContributionMode] = useState<ContributionListMode>(initialContributionType);
+  const [contributionMode, setContributionMode] = useState<ContributionListMode>(() =>
+    effectiveAllowedModes.includes(initialContributionType)
+      ? initialContributionType
+      : effectiveAllowedModes[0]
+  );
   const [categoryView, setCategoryView] = useState<CategoryViewMode>('all');
+  const [showFamilyFollowup, setShowFamilyFollowup] = useState<boolean>(false);
   const [selectedMonth, setSelectedMonth] = useState<number>(currentDate.month || 11);
   const [selectedYear, setSelectedYear] = useState<number>(currentDate.year || 2018);
   const [selectedFamilyFilter, setSelectedFamilyFilter] = useState<string>('all');
@@ -90,8 +113,12 @@ export const UnpaidReport: React.FC<UnpaidReportProps> = ({
   const [copiedCategory, setCopiedCategory] = useState<StatusCategoryKey | null>(null);
 
   useEffect(() => {
-    setContributionMode(initialContributionType);
-  }, [initialContributionType]);
+    if (effectiveAllowedModes.includes(initialContributionType)) {
+      setContributionMode(initialContributionType);
+    } else if (!effectiveAllowedModes.includes(contributionMode)) {
+      setContributionMode(effectiveAllowedModes[0]);
+    }
+  }, [initialContributionType, effectiveAllowedModes, contributionMode]);
 
   const monthName = getEthiopianMonthName(selectedMonth);
   const yearOptions = useMemo(() => {
@@ -287,6 +314,137 @@ export const UnpaidReport: React.FC<UnpaidReportProps> = ({
       },
     };
   }, [filteredMembers, familyMap, contributionMode, settings, monthlyMemberBuckets, contributions]);
+
+  const familyFollowupList = useMemo(() => {
+    const byFamily = new Map<
+      string,
+      {
+        family: Family;
+        paidMembers: CategorizedMemberRow[];
+        partialMembers: CategorizedMemberRow[];
+        unpaidMembers: CategorizedMemberRow[];
+        dueAmount: number;
+      }
+    >();
+
+    for (const fam of families) {
+      byFamily.set(fam.id, {
+        family: fam,
+        paidMembers: [],
+        partialMembers: [],
+        unpaidMembers: [],
+        dueAmount: 0,
+      });
+    }
+
+    const addRow = (row: CategorizedMemberRow) => {
+      const bucket = byFamily.get(row.member.familyId);
+      if (!bucket) return;
+      if (row.category === 'paid') {
+        bucket.paidMembers.push(row);
+      } else if (row.category === 'partial') {
+        bucket.partialMembers.push(row);
+        bucket.dueAmount +=
+          contributionMode === 'ትውልድ'
+            ? row.remainingAmount
+            : Math.max(row.expectedAmount - row.paidAmount, 0);
+      } else {
+        bucket.unpaidMembers.push(row);
+        bucket.dueAmount +=
+          contributionMode === 'ትውልድ' ? row.remainingAmount : row.expectedAmount;
+      }
+    };
+
+    paidRows.forEach(addRow);
+    partialRows.forEach(addRow);
+    unpaidRows.forEach(addRow);
+
+    return Array.from(byFamily.values())
+      .filter(
+        (b) =>
+          b.paidMembers.length + b.partialMembers.length + b.unpaidMembers.length > 0
+      )
+      .sort(
+        (a, b) =>
+          b.unpaidMembers.length +
+          b.partialMembers.length -
+          (a.unpaidMembers.length + a.partialMembers.length)
+      );
+  }, [families, paidRows, partialRows, unpaidRows, contributionMode]);
+
+  const buildFamilyHeadScopedMessage = (bucket: (typeof familyFollowupList)[number]) => {
+    const fam = bucket.family;
+    const baseUrl = getAppUrl();
+    const directUrl = `${baseUrl}/?role=family_head&familyId=${encodeURIComponent(fam.id)}`;
+    const cbeAccount = settings.associationInfo?.cbeAccount || '1000778285146';
+    const cbeName = settings.associationInfo?.cbeAccountName || 'Aida, Ibrahim and zebiba';
+
+    if (contributionMode === 'ወርሃዊ') {
+      const unpaidLines = bucket.unpaidMembers
+        .map((r, i) => `${i + 1}. ${r.member.fullName} — ${r.expectedAmount.toLocaleString()} ብር`)
+        .join('\n');
+      const partialLines = bucket.partialMembers
+        .map((r, i) => `${i + 1}. ${r.member.fullName} — የተከፈለ ${r.paidAmount.toLocaleString()} ብር`)
+        .join('\n');
+      const text = `🏛️ የአበሩስ አንድነት ማህበር
+📅 የ${monthName} ${selectedYear} ዓ.ም ወርሃዊ መዋጮ — ለቤተሰብ ወኪል ሪፖርት እና ማሳሰቢያ
+
+👤 ውድ ወኪል ${fam.headName} (የ${fam.familyName} ቤተሰብ · ${fam.id})፤
+• የከፈሉ አባላት፡ ${bucket.paidMembers.length}
+• ያልከፈሉ አባላት፡ ${bucket.unpaidMembers.length}${bucket.partialMembers.length > 0 ? ` · በከፊል፡ ${bucket.partialMembers.length}` : ''}
+
+${bucket.unpaidMembers.length > 0 ? `❌ ያልከፈሉ አባላት ዝርዝር፦\n${unpaidLines}\n` : '✅ ሁሉም የቤተሰብ አባላት ወርሃዊ መዋጮ ከፍለዋል።\n'}${bucket.partialMembers.length > 0 ? `\n⏳ በከፊል የከፈሉ፦\n${partialLines}\n` : ''}
+🏦 CBE ባንክ፡ ${cbeAccount} (${cbeName})
+🔗 የወኪል ገጽ ሊንክ፡ ${directUrl}`;
+      return { text, directUrl };
+    }
+
+    const unpaidGenLines = [...bucket.partialMembers, ...bucket.unpaidMembers]
+      .map(
+        (r, i) =>
+          `${i + 1}. ${r.member.fullName} — ቀሪ ${r.remainingAmount.toLocaleString()} ብር (ከ${r.expectedAmount.toLocaleString()} ብር)`
+      )
+      .join('\n');
+    const text = `🏛️ የአበሩስ አንድነት ማህበር
+🏛️ የትውልድ መዋጮ — ለቤተሰብ ወኪል ሪፖርት እና ማሳሰቢያ
+
+👤 ውድ ወኪል ${fam.headName} (የ${fam.familyName} ቤተሰብ · ${fam.id})፤
+• ሙሉ የከፈሉ አባላት፡ ${bucket.paidMembers.length}
+• በከፊል የከፈሉ፡ ${bucket.partialMembers.length}
+• ያልከፈሉ አባላት፡ ${bucket.unpaidMembers.length}
+• ጠቅላላ ቀሪ የትውልድ መዋጮ፡ ${bucket.dueAmount.toLocaleString()} ብር
+
+${unpaidGenLines ? `❌ ያልጨረሱ / ያልከፈሉ አባላት፦\n${unpaidGenLines}\n` : '✅ ሁሉም የቤተሰብ አባላት የትውልድ መዋጮ ከፍለዋል።\n'}
+🏦 CBE ባንክ፡ ${cbeAccount} (${cbeName})
+🔗 የወኪል ገጽ ሊንክ፡ ${directUrl}`;
+    return { text, directUrl };
+  };
+
+  const handleSendToFamilyHead = (bucket: (typeof familyFollowupList)[number]) => {
+    const fam = bucket.family;
+    const { text, directUrl } = buildFamilyHeadScopedMessage(bucket);
+    if (onDispatchTelegram) {
+      onDispatchTelegram({
+        name: fam.headName,
+        role: `የ${fam.familyName} ቤተሰብ ወኪል (${fam.id})`,
+        phone: fam.phone || '',
+        telegram: fam.telegram || '',
+        messageText: text,
+        directUrl,
+        reportOnlyText: text,
+        bothText: text,
+      });
+      return;
+    }
+    const cleanPhone = normalizeEthiopianPhone(fam.phone || '');
+    const cleanHandle = String(fam.telegram || '').trim().replace(/^@/, '');
+    const url = cleanPhone
+      ? `https://t.me/${cleanPhone}?text=${encodeURIComponent(text)}`
+      : cleanHandle
+      ? `https://t.me/${cleanHandle}?text=${encodeURIComponent(text)}`
+      : `https://t.me/share/url?url=${encodeURIComponent(directUrl)}&text=${encodeURIComponent(text)}`;
+    window.open(url, '_blank');
+  };
 
   const getCategoryTitle = (cat: StatusCategoryKey) => {
     if (cat === 'paid') {
@@ -522,25 +680,27 @@ export const UnpaidReport: React.FC<UnpaidReportProps> = ({
                   )}
                 </div>
 
-                {cat !== 'paid' ? (
-                  <button
-                    type="button"
-                    onClick={() => onRecordPayment(row.member.id)}
-                    className="px-2.5 py-1 rounded-lg bg-[#155544] hover:bg-[#417E38] text-white text-[10px] font-extrabold transition-colors cursor-pointer whitespace-nowrap"
-                    title="ክፍያ መዝግብ"
-                  >
-                    መዝግብ
-                  </button>
-                ) : (
-                  onOpenPaymentManager && (
+                {canRecordPayments && (
+                  cat !== 'paid' ? (
                     <button
                       type="button"
-                      onClick={() => onOpenPaymentManager(row.member.id, 'list')}
-                      className="p-1.5 rounded-lg bg-[#5A8FBB]/20 hover:bg-[#517DA2] text-[#0F2438] hover:text-white transition-colors cursor-pointer"
-                      title="የአባሉን ክፍያዎች እይ"
+                      onClick={() => onRecordPayment(row.member.id)}
+                      className="px-2.5 py-1 rounded-lg bg-[#155544] hover:bg-[#417E38] text-white text-[10px] font-extrabold transition-colors cursor-pointer whitespace-nowrap"
+                      title="ክፍያ መዝግብ"
                     >
-                      <CreditCard className="w-3.5 h-3.5" />
+                      መዝግብ
                     </button>
+                  ) : (
+                    onOpenPaymentManager && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPaymentManager(row.member.id, 'list')}
+                        className="p-1.5 rounded-lg bg-[#5A8FBB]/20 hover:bg-[#517DA2] text-[#0F2438] hover:text-white transition-colors cursor-pointer"
+                        title="የአባሉን ክፍያዎች እይ"
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                      </button>
+                    )
                   )
                 )}
               </div>
@@ -655,7 +815,7 @@ export const UnpaidReport: React.FC<UnpaidReportProps> = ({
                   </th>
                 )}
                 <th className="py-3 px-4">ሁኔታ</th>
-                <th className="py-3 px-4 text-right">ፈጣን ተግባር</th>
+                {canRecordPayments && <th className="py-3 px-4 text-right">ፈጣን ተግባር</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-[#5A8FBB]/25">
@@ -722,29 +882,31 @@ export const UnpaidReport: React.FC<UnpaidReportProps> = ({
                         {statusLabel}
                       </span>
                     </td>
-                    <td className="py-2.5 px-4 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        {onOpenPaymentManager && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenPaymentManager(row.member.id, 'list')}
-                            className="px-2 py-1 rounded-lg bg-[#5A8FBB]/20 hover:bg-[#517DA2] text-[#0F2438] hover:text-white font-extrabold text-[11px] transition-colors inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                          >
-                            <CreditCard className="w-3 h-3" />
-                            <span>ክፍያዎች</span>
-                          </button>
-                        )}
-                        {cat !== 'paid' && (
-                          <button
-                            type="button"
-                            onClick={() => onRecordPayment(row.member.id)}
-                            className="px-2.5 py-1 rounded-lg bg-[#155544] hover:bg-[#417E38] text-white font-extrabold text-[11px] transition-colors cursor-pointer whitespace-nowrap"
-                          >
-                            ክፍያ መዝግብ
-                          </button>
-                        )}
-                      </div>
-                    </td>
+                    {canRecordPayments && (
+                      <td className="py-2.5 px-4 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {onOpenPaymentManager && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenPaymentManager(row.member.id, 'list')}
+                              className="px-2 py-1 rounded-lg bg-[#5A8FBB]/20 hover:bg-[#517DA2] text-[#0F2438] hover:text-white font-extrabold text-[11px] transition-colors inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                            >
+                              <CreditCard className="w-3 h-3" />
+                              <span>ክፍያዎች</span>
+                            </button>
+                          )}
+                          {cat !== 'paid' && (
+                            <button
+                              type="button"
+                              onClick={() => onRecordPayment(row.member.id)}
+                              className="px-2.5 py-1 rounded-lg bg-[#155544] hover:bg-[#417E38] text-white font-extrabold text-[11px] transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              ክፍያ መዝግብ
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))
               )}
@@ -783,30 +945,34 @@ export const UnpaidReport: React.FC<UnpaidReportProps> = ({
         {/* Contribution Type Toggle + Monthly Period Controls */}
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="inline-flex p-1 rounded-xl bg-white/95 border border-[#5A8FBB]">
-            <button
-              type="button"
-              onClick={() => setContributionMode('ወርሃዊ')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-extrabold transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-                contributionMode === 'ወርሃዊ'
-                  ? 'bg-[#155544] text-white shadow-xs'
-                  : 'text-neutral-950 hover:text-[#155544]'
-              }`}
-            >
-              <Calendar className="w-3.5 h-3.5" />
-              <span>ወርሃዊ መዋጮ</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setContributionMode('ትውልድ')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-extrabold transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-                contributionMode === 'ትውልድ'
-                  ? 'bg-[#83257B] text-white shadow-xs'
-                  : 'text-neutral-950 hover:text-[#83257B]'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>የትውልድ መዋጮ</span>
-            </button>
+            {effectiveAllowedModes.includes('ወርሃዊ') && (
+              <button
+                type="button"
+                onClick={() => setContributionMode('ወርሃዊ')}
+                className={`px-3.5 py-2 rounded-lg text-xs font-extrabold transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                  contributionMode === 'ወርሃዊ'
+                    ? 'bg-[#155544] text-white shadow-xs'
+                    : 'text-neutral-950 hover:text-[#155544]'
+                }`}
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                <span>ወርሃዊ መዋጮ</span>
+              </button>
+            )}
+            {effectiveAllowedModes.includes('ትውልድ') && (
+              <button
+                type="button"
+                onClick={() => setContributionMode('ትውልድ')}
+                className={`px-3.5 py-2 rounded-lg text-xs font-extrabold transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                  contributionMode === 'ትውልድ'
+                    ? 'bg-[#83257B] text-white shadow-xs'
+                    : 'text-neutral-950 hover:text-[#83257B]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>የትውልድ መዋጮ</span>
+              </button>
+            )}
           </div>
 
           {contributionMode === 'ወርሃዊ' && (
@@ -947,35 +1113,145 @@ export const UnpaidReport: React.FC<UnpaidReportProps> = ({
         </div>
       </div>
 
-      {/* Secretary Automated Telegram Reminder Quick Launch */}
-      {contributionMode === 'ወርሃዊ' &&
-        canSendReminders &&
-        onOpenReminders &&
-        unpaidRows.length > 0 && (
-          <div className="bg-gradient-to-r from-[#517DA2]/15 via-[#1DAB61]/10 to-[#155544]/15 border-2 border-[#517DA2]/45 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+      {/* Telegram Reminders & Family Representatives Follow-up Bar (Monthly & Generation Scoped) */}
+      {canSendReminders && (onOpenReminders || onDispatchTelegram || onOpenFamilyHeads) && (
+        <div className="space-y-3">
+          <div className="bg-gradient-to-r from-[#517DA2]/15 via-[#1DAB61]/10 to-[#155544]/15 border-2 border-[#517DA2]/45 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-2xs">
             <div className="flex items-start sm:items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-[#155544] text-white flex items-center justify-center shrink-0 shadow-xs">
                 <BellRing className="w-5 h-5 text-[#FFD700]" />
               </div>
               <div>
                 <h3 className="text-xs sm:text-sm font-extrabold text-[#155544]">
-                  ለ{monthName} {selectedYear} ያልከፈሉ {unpaidRows.length} አባላት በቴሌግራም ማሳሰቢያ ይላኩ
+                  {contributionMode === 'ወርሃዊ'
+                    ? `ለ${monthName} ${selectedYear} ያልከፈሉ ${unpaidRows.length} አባላት እና የቤተሰብ ተወካዮች ክትትል`
+                    : `የትውልድ መዋጮ ያልጨረሱ ${unpaidRows.length + partialRows.length} አባላት እና የቤተሰብ ተወካዮች ክትትል`}
                 </h3>
                 <p className="text-[11px] font-semibold text-neutral-800">
-                  ጸሀፊው በቀጥታ በቴሌግራም ቦት ወይም በራስ-ሰር መርሐግብር (Automated Reminder) ለያልከፈሉ አባላት ማሳሰቢያ መላክ ይችላል።
+                  {contributionMode === 'ወርሃዊ'
+                    ? 'ላልከፈሉ አባላት እና ለቤተሰብ ተወካዮች በቀጥታ በቴሌግራም የወርሃዊ ክፍያ ሪፖርት እና ማሳሰቢያ ይላኩ።'
+                    : 'የትውልድ መዋጮ ላልከፈሉ አባላት እና ለቤተሰብ ተወካዮች በቀጥታ በቴሌግራም ሪፖርት እና ማሳሰቢያ ይላኩ።'}
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => onOpenReminders(selectedMonth, selectedYear)}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#155544] hover:bg-[#417E38] text-white text-xs font-extrabold transition-colors shadow-xs cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Send className="w-3.5 h-3.5 text-[#FFD700]" />
-              <span>በቴሌግራም ማሳሰቢያ ላክ ({unpaidRows.length})</span>
-            </button>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowFamilyFollowup((prev) => !prev)}
+                className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                  showFamilyFollowup
+                    ? 'bg-[#517DA2] text-white border-[#517DA2]'
+                    : 'bg-white hover:bg-[#5A8FBB]/15 text-[#0F2438] border-[#517DA2]/50'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>የቤተሰብ ተወካዮች ሪፖርት ({familyFollowupList.length})</span>
+              </button>
+
+              {onOpenFamilyHeads && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenFamilyHeads(contributionMode === 'ትውልድ' ? 'generation' : 'monthly')
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-neutral-100 text-[#155544] border border-[#417E38]/50 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <span>የወኪሎች ገጽ ክፈት</span>
+                </button>
+              )}
+
+              {onOpenReminders && (
+                <button
+                  type="button"
+                  onClick={() => onOpenReminders(selectedMonth, selectedYear, contributionMode)}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#155544] hover:bg-[#417E38] text-white text-xs font-extrabold transition-colors shadow-xs cursor-pointer whitespace-nowrap"
+                >
+                  <Send className="w-3.5 h-3.5 text-[#FFD700]" />
+                  <span>
+                    {contributionMode === 'ወርሃዊ'
+                      ? `ለአባላት ማሳሰቢያ ላክ (${unpaidRows.length})`
+                      : `የትውልድ ማሳሰቢያ ላክ (${unpaidRows.length + partialRows.length})`}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
-        )}
+
+          {showFamilyFollowup && (
+            <div className="bg-white rounded-2xl border-2 border-[#517DA2]/45 overflow-hidden shadow-sm">
+              <div className="px-4 py-3 bg-[#5A8FBB]/15 border-b border-[#517DA2]/30 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs sm:text-sm font-extrabold text-[#155544]">
+                    {contributionMode === 'ወርሃዊ'
+                      ? `የቤተሰብ ተወካዮች የ${monthName} ${selectedYear} ወርሃዊ ክትትል`
+                      : 'የቤተሰብ ተወካዮች የትውልድ መዋጮ ክትትል'}
+                  </h4>
+                  <p className="text-[11px] text-neutral-700 font-semibold">
+                    እያንዳንዱን ቤተሰብ በመከታተል ላልከፈሉ አባላት ዝርዝር ለቤተሰብ ወኪሉ በቀጥታ በTelegram ይላኩ።
+                  </p>
+                </div>
+                <span className="text-[11px] font-mono font-bold text-[#0F2438]">
+                  {familyFollowupList.length} ቤተሰቦች
+                </span>
+              </div>
+              <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#155544] text-white font-extrabold sticky top-0">
+                    <tr>
+                      <th className="py-2.5 px-3">ቤተሰብ</th>
+                      <th className="py-2.5 px-3">የቤተሰብ ወኪል</th>
+                      <th className="py-2.5 px-3 text-center">የከፈሉ</th>
+                      <th className="py-2.5 px-3 text-center">በከፊል</th>
+                      <th className="py-2.5 px-3 text-center">ያልከፈሉ</th>
+                      <th className="py-2.5 px-3 text-right">ቀሪ / የሚጠበቅ</th>
+                      <th className="py-2.5 px-3 text-right">ለወኪሉ ላክ</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#5A8FBB]/20">
+                    {familyFollowupList.map((bucket) => (
+                      <tr key={bucket.family.id} className="hover:bg-[#5A8FBB]/10">
+                        <td className="py-2.5 px-3 font-extrabold text-neutral-950">
+                          <span className="font-mono text-[#155544] mr-1">{bucket.family.id}</span>
+                          {bucket.family.familyName}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <p className="font-bold text-neutral-900">{bucket.family.headName}</p>
+                          <p className="text-[10px] font-mono text-neutral-600">
+                            {bucket.family.telegram || bucket.family.phone || '—'}
+                          </p>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono font-extrabold text-[#155544]">
+                          {bucket.paidMembers.length}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono font-extrabold text-[#517DA2]">
+                          {bucket.partialMembers.length}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono font-extrabold text-[#83257B]">
+                          {bucket.unpaidMembers.length}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-extrabold text-[#83257B] tabular-nums">
+                          {bucket.dueAmount.toLocaleString()} ብር
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleSendToFamilyHead(bucket)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#517DA2] hover:bg-[#155544] text-white text-[11px] font-extrabold cursor-pointer whitespace-nowrap"
+                          >
+                            <Send className="w-3 h-3" />
+                            <span>በTelegram ላክ</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Filters & Category View Switcher */}
       <div className="bg-white p-4 rounded-2xl border-2 border-[#5A8FBB]/45 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
